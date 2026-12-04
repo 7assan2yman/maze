@@ -1,5 +1,6 @@
 """Two-dimensional maze grid."""
 
+import json
 from dataclasses import replace
 
 from maze.cell import Cell
@@ -146,3 +147,16 @@ class Maze:
             raise ValueError("snapshot cannot place a wall at the start or goal")
 
         self.grid = [list(row) for row in snapshot]
+
+    def to_json(self) -> str:
+        data = {
+            "rows": self.rows,
+            "cols": self.cols,
+            "start": list(self.start),
+            "goal": list(self.goal),
+            "grid": [
+                [{"is_wall": cell.is_wall, "cost": cell.cost} for cell in row]
+                for row in self.grid
+            ],
+        }
+        return json.dumps(data, sort_keys=True)

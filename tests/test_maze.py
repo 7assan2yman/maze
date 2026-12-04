@@ -1,3 +1,4 @@
+import json
 import unittest
 from dataclasses import FrozenInstanceError
 
@@ -1224,3 +1225,122 @@ class TestMaze(unittest.TestCase):
         self.assertEqual(first.snapshot(), saved)
         self.assertIs(second.grid, second_grid)
         self.assertEqual(second.snapshot(), second_before)
+
+    def test_to_json_serializes_default_rectangular_maze(self) -> None:
+        maze = Maze(3, 4)
+
+        serialized = maze.to_json()
+        data = json.loads(serialized)
+
+        self.assertIsInstance(serialized, str)
+        self.assertEqual(set(data), {"rows", "cols", "start", "goal", "grid"})
+        self.assertEqual((data["rows"], data["cols"]), (3, 4))
+        self.assertEqual(data["start"], [0, 0])
+        self.assertEqual(data["goal"], [2, 3])
+        self.assertIsInstance(data["grid"], list)
+        self.assertEqual(len(data["grid"]), 3)
+        self.assertTrue(
+            all(isinstance(row, list) and len(row) == 4 for row in data["grid"])
+        )
+        self.assertTrue(
+            all(
+                cell == {"is_wall": False, "cost": 1}
+                and type(cell["is_wall"]) is bool
+                and type(cell["cost"]) is int
+                for row in data["grid"]
+                for cell in row
+            )
+        )
+
+    def test_to_json_preserves_walls_weights_and_endpoint_costs(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((1, 1), 5)
+        maze.set_cost((1, 2), 9)
+        maze.set_cost(maze.start, 3)
+        maze.set_cost(maze.goal, 7)
+
+        grid = json.loads(maze.to_json())["grid"]
+
+        self.assertEqual(grid[1][1], {"is_wall": True, "cost": 5})
+        self.assertEqual(grid[1][2], {"is_wall": False, "cost": 9})
+        self.assertEqual(grid[0][0], {"is_wall": False, "cost": 3})
+        self.assertEqual(grid[2][2], {"is_wall": False, "cost": 7})
+        self.assertEqual(grid[0][1], {"is_wall": False, "cost": 1})
+
+    def test_to_json_reflects_current_cells(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((1, 1), 5)
+        before = json.loads(maze.to_json())
+
+        maze.set_wall((1, 1), False)
+        maze.set_cost((1, 1), 8)
+        after = json.loads(maze.to_json())
+
+        self.assertEqual(before["grid"][1][1], {"is_wall": True, "cost": 5})
+        self.assertEqual(after["grid"][1][1], {"is_wall": False, "cost": 8})
+        self.assertNotEqual(before, after)
+
+    def test_to_json_uses_current_endpoint_coordinates(self) -> None:
+        maze = Maze(3, 3)
+        maze.start = (0, 1)
+        maze.goal = (2, 1)
+
+        data = json.loads(maze.to_json())
+
+        self.assertEqual(data["start"], [0, 1])
+        self.assertEqual(data["goal"], [2, 1])
+
+    def test_to_json_is_deterministic_and_read_only(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((0, 1), 6)
+        saved = maze.snapshot()
+        original_grid = maze.grid
+        original_rows = tuple(maze.grid)
+        dimensions = (maze.rows, maze.cols)
+        endpoints = (maze.start, maze.goal)
+
+        first = maze.to_json()
+        second = maze.to_json()
+
+        self.assertEqual(first, second)
+        self.assertIs(maze.grid, original_grid)
+        for row, original_row in zip(maze.grid, original_rows):
+            self.assertIs(row, original_row)
+        self.assertEqual(maze.snapshot(), saved)
+        self.assertEqual((maze.rows, maze.cols), dimensions)
+        self.assertEqual((maze.start, maze.goal), endpoints)
+
+    def test_to_json_handles_single_cell_row_and_column(self) -> None:
+        for rows, cols, wall in ((1, 1, None), (1, 4, (0, 1)), (4, 1, (1, 0))):
+            with self.subTest(rows=rows, cols=cols):
+                maze = Maze(rows, cols)
+                maze.set_cost(maze.goal, 8)
+                if wall is not None:
+                    maze.set_wall(wall)
+
+                data = json.loads(maze.to_json())
+
+                self.assertEqual((data["rows"], data["cols"]), (rows, cols))
+                self.assertEqual(data["start"], [0, 0])
+                self.assertEqual(data["goal"], [rows - 1, cols - 1])
+                self.assertEqual(len(data["grid"]), rows)
+                self.assertTrue(all(len(row) == cols for row in data["grid"]))
+                self.assertEqual(data["grid"][rows - 1][cols - 1]["cost"], 8)
+                if wall is not None:
+                    row, column = wall
+                    self.assertTrue(data["grid"][row][column]["is_wall"])
+
+    def test_to_json_serializes_restored_snapshot(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((0, 1), 7)
+        saved = maze.snapshot()
+        expected = json.loads(maze.to_json())
+
+        maze.reset()
+        maze.restore_snapshot(saved)
+
+        self.assertEqual(json.loads(maze.to_json()), expected)
