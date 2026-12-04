@@ -1,115 +1,90 @@
 # Maze
 
-Maze is a Python-based Artificial Intelligence course project intended to demonstrate search algorithms through an interactive maze-solving application. The interactive features are planned; the current application only prints an initialization message.
+Maze is a Python AI course project that aims to demonstrate pathfinding and human gameplay on automatically generated mazes. Milestones 1 and 2 are complete: the package and maze data model are implemented. The application entry points currently print an initialization message; the interactive GUI and search algorithms are not yet implemented.
 
-## Overview
+## Current functionality
 
-The project aims to:
+- An importable Python package and command-line entry points.
+- Immutable `Cell` objects with wall status and positive integer movement costs.
+- Zero-based `(row, column)` coordinates and ordered up, right, down, left offsets.
+- A grid with validated dimensions, coordinates, and boundaries.
+- Read-only start and goal positions with atomic, validated relocation through `set_endpoints()`.
+- Programmatic wall placement and removal, weighted-cell costs, and endpoint protection.
+- Walkable neighbor lookup, four-direction movement, and destination-cell movement costs.
+- Grid reset, immutable snapshots and restoration, and JSON serialization and loading.
+- Standard-library unit tests and a GitHub Actions test workflow.
 
-- Represent mazes as searchable environments.
-- Implement informed and uninformed search algorithms.
-- Visualize how algorithms explore possible paths.
-- Compare the performance of different search strategies.
-- Support interactive maze solving.
+## Planned features
 
-## Project Status
-
-Maze is in early development. Currently available:
-
-- An importable `maze` package with `search` and `gui` subpackages, which do not yet contain implementations.
-- Two application entry points that share the same `main()` function.
-- A standard-library `unittest` smoke test for the application entry point.
-
-## Planned Features
-
-The following functionality is planned and is not yet implemented:
-
-- Maze creation and editing.
-- Weighted cells and obstacles.
-- Breadth-First Search (BFS).
-- Depth-First Search (DFS).
-- Uniform-Cost Search (UCS).
-- Greedy Best-First Search.
-- A* Search.
-- Tkinter graphical interface.
-- Step-by-step search visualization.
+- Random maze generation with guaranteed solvability and reproducible random seeds.
+- Uniform-cost mazes, where every cell costs 1, and optional weighted mazes with higher costs.
+- BFS, DFS, UCS, Greedy Best-First Search, and A*.
+- Tkinter visualization with step-by-step algorithm execution.
 - Algorithm performance comparison.
-- Human gameplay.
-- Random maze generation.
+- Human-controlled gameplay with keyboard movement and human-versus-AI path cost comparison.
 
-## Requirements
+Maze layouts will be generated automatically.
 
-- Python 3.11 or newer.
-- No third-party runtime dependencies at this stage.
+## Coordinates, costs, and the Maze API
 
-## Getting Started
+Coordinates use `(row, column)`: rows increase downward and columns increase rightward. Both indices start at 0.
 
-From the parent directory of an existing checkout named `maze`, enter the repository:
+Every cell costs 1 by default. Weighted generation may assign a positive integer cost greater than 1. Walls are impassable regardless of their stored cost. Moving into a walkable cell costs that destination cell's cost; the initial accumulated cost at the start is 0. BFS minimizes the number of moves, while UCS minimizes total traversal cost. A* can minimize total cost with an appropriate admissible heuristic.
+
+```python
+from maze.maze import Maze
+
+maze = Maze(5, 5)
+maze.set_wall((2, 2))
+maze.set_cost((1, 3), 7)
+maze.set_endpoints((0, 1), (4, 3))
+
+print(maze.get_neighbors((1, 1)))
+assert maze.move((1, 1), (0, 1)) == (1, 2)
+assert maze.get_movement_cost((1, 2), (1, 3)) == 7
+
+saved = maze.snapshot()
+maze.reset()
+maze.restore_snapshot(saved)
+
+json_data = maze.to_json()
+restored = Maze.from_json(json_data)
+assert restored.snapshot() == saved
+```
+
+`set_endpoints(start, goal)` moves both endpoints to valid walkable cells together. The `start` and `goal` properties cannot be assigned directly. Snapshots capture the grid; JSON also includes dimensions and endpoints.
+
+## Requirements and usage
+
+Python 3.11 or newer is required. There are no third-party runtime dependencies.
+
+From the repository root, run either entry point:
 
 ```bash
-cd maze
+python3 -m maze
+python3 main.py
 ```
 
-Run either application entry point from the repository root:
+Both currently print `Maze AI project initialized.` They do not start a game yet.
 
-```bash
-python -m maze
-```
+## Tests
 
-```bash
-python main.py
-```
-
-Both commands currently print:
-
-```text
-Maze AI project initialized.
-```
-
-They do not start a game yet.
-
-## Running Tests
-
-Run the smoke test with explicit discovery:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-Default discovery also works from the repository root:
-
-```bash
-python -m unittest
-```
-
-The current test checks the output of the application entry point.
-
-## Development Commands
-
-If Make is available, these optional shortcuts run the same commands:
-
-```bash
-make run
-```
-
-Runs the application.
+Run the full unit test suite with either command:
 
 ```bash
 make test
+python3 -m unittest discover -s tests -v
 ```
 
-Runs the automated tests. To use a different Python interpreter:
+GitHub Actions runs the same unittest discovery in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on pushes and pull requests.
 
-```bash
-make test PYTHON=/path/to/python
-```
-
-The direct Python commands above also work without Make.
-
-## Project Structure
+## Project structure
 
 ```text
 maze/
+├── .github/
+│   └── workflows/
+│       └── tests.yml
 ├── .gitignore
 ├── README.md
 ├── Makefile
@@ -119,31 +94,32 @@ maze/
 │   ├── __init__.py
 │   ├── __main__.py
 │   ├── app.py
-│   ├── search/
+│   ├── cell.py
+│   ├── coordinates.py
+│   ├── maze.py
+│   ├── gui/
 │   │   └── __init__.py
-│   └── gui/
+│   └── search/
 │       └── __init__.py
 ├── tests/
 │   ├── __init__.py
-│   └── test_app.py
+│   ├── test_app.py
+│   ├── test_cell.py
+│   ├── test_coordinates.py
+│   └── test_maze.py
 └── docs/
     └── .gitkeep
 ```
 
-- `maze/` contains the application entry point and will hold maze logic and shared utilities.
-- `maze/search/` is reserved for search algorithms and heuristics.
-- `maze/gui/` is reserved for the Tkinter interface and visualization.
-- `tests/` contains automated tests.
-- `docs/` is reserved for project documentation.
-- `main.py` runs the same application entry point as `python -m maze`.
-- `pyproject.toml` defines package metadata and Python requirements.
+The `maze/gui` and `maze/search` packages are reserved for later milestones.
 
-## Development Roadmap
+## Development roadmap
 
-1. Maze environment and data model.
-2. Search infrastructure and algorithms.
-3. Graphical interface.
-4. Search visualization and animation.
-5. Algorithm comparison.
-6. Human gameplay and maze generation.
-7. Testing, documentation, and final presentation.
+1. **Complete:** project initialization and entry points.
+2. **Complete:** maze data model and tests.
+3. Search infrastructure and algorithms.
+4. Random maze generation before GUI integration.
+5. Tkinter GUI and search visualization.
+6. Algorithm comparison.
+7. Human gameplay.
+8. Final testing, documentation, and presentation.
