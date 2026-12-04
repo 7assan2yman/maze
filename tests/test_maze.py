@@ -311,3 +311,150 @@ class TestMaze(unittest.TestCase):
                 with self.assertRaisesRegex(TypeError, "is_wall must be a boolean"):
                     maze.set_wall((1, 1), is_wall)
                 self.assertIs(maze.get_cell((1, 1)), original)
+
+    def test_set_cost_accepts_positive_integers(self) -> None:
+        maze = Maze(3, 3)
+
+        for cost in (1, 5, 100):
+            with self.subTest(cost=cost):
+                maze.set_cost((1, 1), cost)
+                self.assertEqual(maze.get_cell((1, 1)).cost, cost)
+
+    def test_set_cost_can_update_cell_multiple_times(self) -> None:
+        maze = Maze(3, 3)
+
+        for cost in (3, 7, 1):
+            maze.set_cost((1, 1), cost)
+
+        self.assertEqual(maze.get_cell((1, 1)).cost, 1)
+
+    def test_set_cost_can_reassign_same_cost(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 1), 5)
+
+        maze.set_cost((1, 1), 5)
+
+        self.assertEqual(maze.get_cell((1, 1)).cost, 5)
+
+    def test_set_cost_replaces_cell_without_mutating_original(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        maze.set_cost((1, 1), 7)
+
+        self.assertIsNot(maze.get_cell((1, 1)), original)
+        self.assertEqual(original.cost, 1)
+
+    def test_set_cost_preserves_walkable_status(self) -> None:
+        maze = Maze(3, 3)
+
+        maze.set_cost((1, 1), 7)
+
+        self.assertFalse(maze.get_cell((1, 1)).is_wall)
+
+    def test_set_cost_preserves_wall_status_and_cost_after_removal(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+
+        maze.set_cost((1, 1), 7)
+
+        self.assertTrue(maze.get_cell((1, 1)).is_wall)
+        self.assertEqual(maze.get_cell((1, 1)).cost, 7)
+
+        maze.set_wall((1, 1), False)
+
+        self.assertFalse(maze.get_cell((1, 1)).is_wall)
+        self.assertEqual(maze.get_cell((1, 1)).cost, 7)
+
+    def test_set_cost_accepts_start_and_goal(self) -> None:
+        maze = Maze(3, 3)
+        start, goal = maze.start, maze.goal
+
+        maze.set_cost(start, 3)
+        maze.set_cost(goal, 5)
+
+        self.assertEqual(maze.get_cell(start).cost, 3)
+        self.assertEqual(maze.get_cell(goal).cost, 5)
+        self.assertFalse(maze.get_cell(start).is_wall)
+        self.assertFalse(maze.get_cell(goal).is_wall)
+        self.assertEqual((maze.start, maze.goal), (start, goal))
+
+    def test_set_cost_accepts_single_cell_maze(self) -> None:
+        maze = Maze(1, 1)
+
+        maze.set_cost((0, 0), 9)
+
+        self.assertEqual(maze.get_cell(maze.start).cost, 9)
+
+    def test_set_cost_rejects_non_positive_values_without_change(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        for cost in (0, -1, -10):
+            with self.subTest(cost=cost):
+                with self.assertRaisesRegex(ValueError, "cost must be positive"):
+                    maze.set_cost((1, 1), cost)
+                self.assertIs(maze.get_cell((1, 1)), original)
+
+    def test_set_cost_rejects_float_without_change(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        with self.assertRaisesRegex(TypeError, "cost must be an integer"):
+            maze.set_cost((1, 1), 3.5)
+
+        self.assertIs(maze.get_cell((1, 1)), original)
+
+    def test_set_cost_rejects_string_without_change(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        with self.assertRaisesRegex(TypeError, "cost must be an integer"):
+            maze.set_cost((1, 1), "5")
+
+        self.assertIs(maze.get_cell((1, 1)), original)
+
+    def test_set_cost_rejects_booleans_without_change(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        for cost in (True, False):
+            with self.subTest(cost=cost):
+                with self.assertRaisesRegex(TypeError, "cost must be an integer"):
+                    maze.set_cost((1, 1), cost)
+                self.assertIs(maze.get_cell((1, 1)), original)
+
+    def test_set_cost_rejects_none_without_change(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        with self.assertRaisesRegex(TypeError, "cost must be an integer"):
+            maze.set_cost((1, 1), None)
+
+        self.assertIs(maze.get_cell((1, 1)), original)
+
+    def test_set_cost_changes_only_target_cell(self) -> None:
+        maze = Maze(3, 3)
+        original_grid = [row[:] for row in maze.grid]
+        start, goal = maze.start, maze.goal
+
+        maze.set_cost((1, 1), 5)
+
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                if (row, column) != (1, 1):
+                    self.assertIs(maze.grid[row][column], original_grid[row][column])
+                    self.assertEqual(maze.grid[row][column].cost, 1)
+        self.assertEqual((maze.rows, maze.cols), (3, 3))
+        self.assertEqual((maze.start, maze.goal), (start, goal))
+
+    def test_set_cost_does_not_affect_other_maze_instances(self) -> None:
+        first = Maze(3, 3)
+        second = Maze(3, 3)
+        original = second.get_cell((1, 1))
+
+        first.set_cost((1, 1), 5)
+
+        self.assertEqual(first.get_cell((1, 1)).cost, 5)
+        self.assertIs(second.get_cell((1, 1)), original)
+        self.assertEqual(second.get_cell((1, 1)).cost, 1)

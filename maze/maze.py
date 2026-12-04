@@ -38,3 +38,8 @@ class Maze:
             return
 
         self.grid[row][column] = replace(cell, is_wall=is_wall)
+
+    def set_cost(self, position: Coordinate, cost: int) -> None:
+        row, column = position
+        cell = self.grid[row][column]
+        self.grid[row][column] = replace(cell, cost=cost)
