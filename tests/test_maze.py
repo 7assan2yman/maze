@@ -781,3 +781,134 @@ class TestMaze(unittest.TestCase):
         for row in range(maze.rows):
             for column in range(maze.cols):
                 self.assertIs(maze.grid[row][column], original_grid[row][column])
+
+    def test_default_movement_cost_is_one(self) -> None:
+        maze = Maze(3, 3)
+
+        self.assertEqual(maze.get_movement_cost((1, 1), (1, 2)), 1)
+
+    def test_weighted_destination_cost_is_returned(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 2), 7)
+
+        self.assertEqual(maze.get_movement_cost((1, 1), (1, 2)), 7)
+
+    def test_reverse_moves_use_their_own_destination_cost(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 1), 8)
+        maze.set_cost((1, 2), 3)
+
+        self.assertEqual(maze.get_movement_cost((1, 1), (1, 2)), 3)
+        self.assertEqual(maze.get_movement_cost((1, 2), (1, 1)), 8)
+
+    def test_start_cost_is_charged_only_when_entering_start(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost(maze.start, 9)
+        maze.set_cost((0, 1), 3)
+
+        self.assertEqual(maze.get_movement_cost(maze.start, (0, 1)), 3)
+        self.assertEqual(maze.get_movement_cost((0, 1), maze.start), 9)
+
+    def test_entering_goal_uses_goal_cost(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost(maze.goal, 5)
+
+        self.assertEqual(maze.get_movement_cost((2, 1), maze.goal), 5)
+
+    def test_movement_cost_rejects_wall_at_destination(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 2))
+
+        with self.assertRaises(ValueError):
+            maze.get_movement_cost((1, 1), (1, 2))
+
+    def test_movement_cost_rejects_wall_at_source(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+
+        with self.assertRaises(ValueError):
+            maze.get_movement_cost((1, 1), (1, 2))
+
+    def test_movement_cost_rejects_non_neighbor_destinations(self) -> None:
+        maze = Maze(3, 3)
+
+        for source, destination in (
+            ((1, 1), (2, 2)),
+            ((0, 0), (2, 2)),
+            ((1, 1), (1, 1)),
+        ):
+            with self.subTest(source=source, destination=destination):
+                with self.assertRaisesRegex(
+                    ValueError, "destination is not a valid neighbor of source"
+                ):
+                    maze.get_movement_cost(source, destination)
+
+    def test_movement_cost_rejects_malformed_source(self) -> None:
+        maze = Maze(3, 3)
+
+        for source in ([1, 1], (1.5, 1), (True, 1), (1,), None):
+            with self.subTest(source=source):
+                with self.assertRaises(TypeError):
+                    maze.get_movement_cost(source, (1, 2))
+
+    def test_movement_cost_rejects_malformed_destination(self) -> None:
+        maze = Maze(3, 3)
+
+        for destination in ([1, 2], (1.5, 2), (True, 2), (1,), None):
+            with self.subTest(destination=destination):
+                with self.assertRaises(TypeError):
+                    maze.get_movement_cost((1, 1), destination)
+
+    def test_movement_cost_rejects_out_of_bounds_source(self) -> None:
+        maze = Maze(3, 3)
+
+        for source in ((-1, 0), (3, 0), (0, 3)):
+            with self.subTest(source=source):
+                with self.assertRaises(IndexError):
+                    maze.get_movement_cost(source, (1, 1))
+
+    def test_movement_cost_rejects_out_of_bounds_destination(self) -> None:
+        maze = Maze(3, 3)
+
+        for destination in ((-1, 0), (3, 0), (0, 3)):
+            with self.subTest(destination=destination):
+                with self.assertRaises(IndexError):
+                    maze.get_movement_cost((1, 1), destination)
+
+    def test_destination_is_validated_before_neighbor_lookup(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+
+        with self.assertRaises(IndexError):
+            maze.get_movement_cost((1, 1), (3, 0))
+
+    def test_movement_cost_works_in_single_row_and_column(self) -> None:
+        row_maze = Maze(1, 3)
+        row_maze.set_cost((0, 1), 4)
+        column_maze = Maze(3, 1)
+        column_maze.set_cost((1, 0), 6)
+
+        self.assertEqual(row_maze.get_movement_cost((0, 0), (0, 1)), 4)
+        self.assertEqual(column_maze.get_movement_cost((0, 0), (1, 0)), 6)
+
+    def test_single_cell_maze_rejects_same_cell_movement_cost(self) -> None:
+        maze = Maze(1, 1)
+
+        with self.assertRaises(ValueError):
+            maze.get_movement_cost((0, 0), (0, 0))
+
+    def test_movement_cost_lookup_is_repeatable_and_read_only(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 2), 7)
+        original_grid = [row[:] for row in maze.grid]
+        start, goal = maze.start, maze.goal
+
+        first = maze.get_movement_cost((1, 1), (1, 2))
+        second = maze.get_movement_cost((1, 1), (1, 2))
+
+        self.assertEqual(first, 7)
+        self.assertEqual(second, first)
+        self.assertEqual((maze.start, maze.goal), (start, goal))
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                self.assertIs(maze.grid[row][column], original_grid[row][column])

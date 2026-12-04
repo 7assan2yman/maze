@@ -102,3 +102,14 @@ class Maze:
         row, column = position
         destination = (row + row_offset, column + column_offset)
         return destination if destination in neighbors else None
+
+    def get_movement_cost(
+        self,
+        source: Coordinate,
+        destination: Coordinate,
+    ) -> int:
+        self._validate_position(source)
+        self._validate_position(destination)
+        if destination not in self.get_neighbors(source):
+            raise ValueError("destination is not a valid neighbor of source")
+        return self.get_cell(destination).cost
