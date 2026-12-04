@@ -153,6 +153,149 @@ class TestMaze(unittest.TestCase):
         self.assertEqual(second.start, (0, 0))
         self.assertEqual(second.goal, (4, 6))
 
+    def test_endpoint_properties_reject_direct_assignment(self) -> None:
+        maze = Maze(3, 3)
+
+        with self.assertRaises(AttributeError):
+            maze.start = (1, 0)
+        with self.assertRaises(AttributeError):
+            maze.goal = (1, 2)
+
+        self.assertEqual((maze.start, maze.goal), ((0, 0), (2, 2)))
+
+    def test_set_endpoints_relocates_both_positions(self) -> None:
+        maze = Maze(3, 3)
+
+        result = maze.set_endpoints((0, 1), (2, 1))
+
+        self.assertIsNone(result)
+        self.assertEqual((maze.start, maze.goal), ((0, 1), (2, 1)))
+        self.assertFalse(maze.get_cell(maze.start).is_wall)
+        self.assertFalse(maze.get_cell(maze.goal).is_wall)
+
+    def test_set_endpoints_accepts_weighted_cells_without_changing_grid(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((0, 1), 5)
+        maze.set_cost((2, 1), 7)
+        before = maze.snapshot()
+
+        maze.set_endpoints((0, 1), (2, 1))
+
+        self.assertEqual(maze.snapshot(), before)
+        self.assertEqual(maze.get_cell(maze.start).cost, 5)
+        self.assertEqual(maze.get_cell(maze.goal).cost, 7)
+
+    def test_set_endpoints_rejects_walls_without_changing_either_endpoint(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        original_endpoints = (maze.start, maze.goal)
+        original_grid = maze.grid
+
+        for start, goal in (((1, 1), (2, 1)), ((0, 1), (1, 1))):
+            with self.subTest(start=start, goal=goal):
+                with self.assertRaises(ValueError):
+                    maze.set_endpoints(start, goal)
+                self.assertEqual((maze.start, maze.goal), original_endpoints)
+                self.assertIs(maze.grid, original_grid)
+
+    def test_set_endpoints_rejects_out_of_bounds_atomically(self) -> None:
+        maze = Maze(3, 3)
+        original_endpoints = (maze.start, maze.goal)
+
+        for invalid in ((-1, 0), (0, -1), (3, 0), (0, 3)):
+            for change_start in (True, False):
+                with self.subTest(invalid=invalid, change_start=change_start):
+                    start = invalid if change_start else (0, 1)
+                    goal = (2, 1) if change_start else invalid
+                    with self.assertRaises(IndexError):
+                        maze.set_endpoints(start, goal)
+                    self.assertEqual((maze.start, maze.goal), original_endpoints)
+
+    def test_set_endpoints_rejects_malformed_coordinates_atomically(self) -> None:
+        maze = Maze(3, 3)
+        original_endpoints = (maze.start, maze.goal)
+
+        for invalid in (
+            None,
+            [0, 1],
+            (1,),
+            (1, 2, 0),
+            (1.5, 0),
+            ("1", 0),
+            (True, 0),
+            (0, False),
+        ):
+            for change_start in (True, False):
+                with self.subTest(invalid=invalid, change_start=change_start):
+                    start = invalid if change_start else (0, 1)
+                    goal = (2, 1) if change_start else invalid
+                    with self.assertRaises(TypeError):
+                        maze.set_endpoints(start, goal)
+                    self.assertEqual((maze.start, maze.goal), original_endpoints)
+
+    def test_set_endpoints_allows_identical_positions(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_endpoints((1, 1), (1, 1))
+
+        self.assertEqual((maze.start, maze.goal), ((1, 1), (1, 1)))
+        with self.assertRaises(ValueError):
+            maze.set_wall((1, 1))
+
+        single = Maze(1, 1)
+        self.assertIsNone(single.set_endpoints((0, 0), (0, 0)))
+        self.assertEqual((single.start, single.goal), ((0, 0), (0, 0)))
+
+    def test_relocated_endpoints_update_wall_protection(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_endpoints((0, 1), (2, 1))
+
+        maze.set_wall((0, 0))
+        maze.set_wall((2, 2))
+        self.assertTrue(maze.get_cell((0, 0)).is_wall)
+        self.assertTrue(maze.get_cell((2, 2)).is_wall)
+
+        for position in (maze.start, maze.goal):
+            with self.subTest(position=position):
+                with self.assertRaises(ValueError):
+                    maze.set_wall(position)
+                self.assertFalse(maze.get_cell(position).is_wall)
+
+    def test_reset_preserves_relocated_endpoints(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_endpoints((0, 1), (2, 1))
+        maze.set_cost(maze.start, 5)
+        maze.set_cost(maze.goal, 7)
+        maze.set_wall((1, 1))
+
+        maze.reset()
+
+        self.assertEqual((maze.start, maze.goal), ((0, 1), (2, 1)))
+        self.assertEqual(maze.get_cell(maze.start), Cell())
+        self.assertEqual(maze.get_cell(maze.goal), Cell())
+        self.assertEqual(maze.get_cell((1, 1)), Cell())
+
+    def test_snapshot_restoration_checks_relocated_endpoints(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_endpoints((0, 1), (2, 1))
+        maze.set_wall((0, 0))
+        maze.set_wall((2, 2))
+        saved = maze.snapshot()
+
+        maze.reset()
+        maze.restore_snapshot(saved)
+        self.assertEqual(maze.snapshot(), saved)
+        self.assertEqual((maze.start, maze.goal), ((0, 1), (2, 1)))
+
+        for position in (maze.start, maze.goal):
+            with self.subTest(position=position):
+                candidate = Maze(3, 3)
+                candidate.set_wall(position)
+                current_grid = maze.grid
+                with self.assertRaises(ValueError):
+                    maze.restore_snapshot(candidate.snapshot())
+                self.assertIs(maze.grid, current_grid)
+                self.assertEqual(maze.snapshot(), saved)
+
     def test_zero_dimensions_are_rejected(self) -> None:
         for rows, cols, name in ((0, 5, "rows"), (5, 0, "cols")):
             with self.subTest(rows=rows, cols=cols):
@@ -1284,8 +1427,7 @@ class TestMaze(unittest.TestCase):
 
     def test_to_json_uses_current_endpoint_coordinates(self) -> None:
         maze = Maze(3, 3)
-        maze.start = (0, 1)
-        maze.goal = (2, 1)
+        maze.set_endpoints((0, 1), (2, 1))
 
         data = json.loads(maze.to_json())
 
@@ -1382,8 +1524,7 @@ class TestMaze(unittest.TestCase):
 
     def test_from_json_preserves_nondefault_endpoints(self) -> None:
         original = Maze(3, 3)
-        original.start = (0, 1)
-        original.goal = (2, 1)
+        original.set_endpoints((0, 1), (2, 1))
         original.set_wall((0, 0))
         original.set_wall((2, 2))
         original.set_cost(original.start, 4)
@@ -1393,6 +1534,7 @@ class TestMaze(unittest.TestCase):
         self.assertEqual(restored.start, (0, 1))
         self.assertEqual(restored.goal, (2, 1))
         self.assertEqual(restored.snapshot(), original.snapshot())
+        self.assertEqual(restored.to_json(), original.to_json())
         self.assertTrue(restored.get_cell((0, 0)).is_wall)
         self.assertTrue(restored.get_cell((2, 2)).is_wall)
         self.assertFalse(restored.get_cell(restored.start).is_wall)

@@ -25,8 +25,25 @@ class Maze:
         self.grid: list[list[Cell]] = [
             [Cell() for _ in range(cols)] for _ in range(rows)
         ]
-        self.start: Coordinate = (0, 0)
-        self.goal: Coordinate = (rows - 1, cols - 1)
+        self._start: Coordinate = (0, 0)
+        self._goal: Coordinate = (rows - 1, cols - 1)
+
+    @property
+    def start(self) -> Coordinate:
+        return self._start
+
+    @property
+    def goal(self) -> Coordinate:
+        return self._goal
+
+    def set_endpoints(self, start: Coordinate, goal: Coordinate) -> None:
+        self._validate_position(start)
+        self._validate_position(goal)
+        if any(self.grid[row][column].is_wall for row, column in (start, goal)):
+            raise ValueError("start and goal positions must be walkable")
+
+        self._start = start
+        self._goal = goal
 
     def _validate_position(self, position: Coordinate) -> None:
         if not isinstance(position, tuple) or len(position) != 2:
@@ -212,13 +229,6 @@ class Maze:
                 row.append(Cell(is_wall=cell_data["is_wall"], cost=cell_data["cost"]))
             grid.append(row)
 
-        if any(
-            grid[row][column].is_wall
-            for row, column in (endpoints["start"], endpoints["goal"])
-        ):
-            raise ValueError("start and goal cells must be walkable")
-
-        maze.start = endpoints["start"]
-        maze.goal = endpoints["goal"]
         maze.grid = grid
+        maze.set_endpoints(endpoints["start"], endpoints["goal"])
         return maze
