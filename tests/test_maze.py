@@ -912,3 +912,127 @@ class TestMaze(unittest.TestCase):
         for row in range(maze.rows):
             for column in range(maze.cols):
                 self.assertIs(maze.grid[row][column], original_grid[row][column])
+
+    def test_reset_restores_every_cell_to_defaults(self) -> None:
+        maze = Maze(4, 4)
+        maze.set_wall((1, 1))
+        maze.set_cost((1, 1), 5)
+        maze.set_wall((2, 2))
+        maze.set_cost((1, 2), 9)
+
+        maze.reset()
+
+        for row in maze.grid:
+            for cell in row:
+                self.assertIsInstance(cell, Cell)
+                self.assertFalse(cell.is_wall)
+                self.assertEqual(cell.cost, 1)
+
+    def test_reset_preserves_dimensions_and_endpoints(self) -> None:
+        maze = Maze(4, 7)
+        maze.set_wall((2, 3))
+        start, goal = maze.start, maze.goal
+
+        maze.reset()
+
+        self.assertEqual((maze.rows, maze.cols), (4, 7))
+        self.assertEqual(len(maze.grid), 4)
+        self.assertTrue(all(len(row) == 7 for row in maze.grid))
+        self.assertEqual((maze.start, maze.goal), (start, goal))
+
+    def test_reset_restores_endpoint_cells(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost(maze.start, 5)
+        maze.set_cost(maze.goal, 9)
+
+        maze.reset()
+
+        for position in (maze.start, maze.goal):
+            with self.subTest(position=position):
+                self.assertFalse(maze.get_cell(position).is_wall)
+                self.assertEqual(maze.get_cell(position).cost, 1)
+
+    def test_reset_empty_maze_returns_none(self) -> None:
+        maze = Maze(3, 3)
+
+        self.assertIsNone(maze.reset())
+        self.assertTrue(all(cell == Cell() for row in maze.grid for cell in row))
+
+    def test_repeated_resets_leave_maze_empty(self) -> None:
+        maze = Maze(3, 3)
+
+        for _ in range(3):
+            maze.set_wall((1, 1))
+            maze.set_cost((1, 1), 7)
+            maze.reset()
+            self.assertEqual(len(maze.grid), 3)
+            self.assertTrue(all(len(row) == 3 for row in maze.grid))
+            self.assertTrue(all(cell == Cell() for row in maze.grid for cell in row))
+
+    def test_reset_single_cell_maze(self) -> None:
+        maze = Maze(1, 1)
+        maze.set_cost(maze.start, 9)
+
+        maze.reset()
+
+        self.assertEqual((maze.start, maze.goal), ((0, 0), (0, 0)))
+        self.assertEqual(maze.get_cell((0, 0)), Cell())
+
+    def test_reset_single_row_and_column_mazes(self) -> None:
+        for rows, cols, position in ((1, 4, (0, 1)), (4, 1, (1, 0))):
+            with self.subTest(rows=rows, cols=cols):
+                maze = Maze(rows, cols)
+                maze.set_wall(position)
+                maze.set_cost(position, 6)
+
+                maze.reset()
+
+                self.assertEqual(len(maze.grid), rows)
+                self.assertTrue(all(len(row) == cols for row in maze.grid))
+                self.assertTrue(
+                    all(cell == Cell() for row in maze.grid for cell in row)
+                )
+
+    def test_reset_rebuilds_independent_rows_and_cells(self) -> None:
+        maze = Maze(3, 3)
+        old_grid = maze.grid
+
+        maze.reset()
+
+        self.assertIsNot(maze.grid, old_grid)
+        self.assertEqual(len({id(row) for row in maze.grid}), 3)
+        self.assertEqual(len({id(cell) for row in maze.grid for cell in row}), 9)
+        for row in range(maze.rows):
+            self.assertIsNot(maze.grid[row], old_grid[row])
+            for column in range(maze.cols):
+                self.assertIsNot(maze.grid[row][column], old_grid[row][column])
+
+        maze.set_wall((1, 1))
+        self.assertTrue(maze.get_cell((1, 1)).is_wall)
+        self.assertFalse(maze.get_cell((0, 1)).is_wall)
+        self.assertFalse(maze.get_cell((2, 1)).is_wall)
+
+    def test_reset_does_not_affect_other_maze(self) -> None:
+        first = Maze(3, 3)
+        second = Maze(3, 3)
+        first.set_wall((1, 1))
+        second.set_wall((1, 1))
+        second.set_cost((1, 1), 8)
+
+        first.reset()
+
+        self.assertEqual(first.get_cell((1, 1)), Cell())
+        self.assertEqual(second.get_cell((1, 1)), Cell(is_wall=True, cost=8))
+
+    def test_existing_grid_operations_work_after_reset(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.reset()
+        maze.set_cost((1, 1), 4)
+
+        self.assertEqual(maze.get_neighbors((1, 0)), [(0, 0), (1, 1), (2, 0)])
+        self.assertEqual(maze.move((1, 0), (0, 1)), (1, 1))
+        self.assertEqual(maze.get_movement_cost((1, 0), (1, 1)), 4)
+
+        maze.set_wall((1, 1))
+        self.assertIsNone(maze.move((1, 0), (0, 1)))

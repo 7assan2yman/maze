@@ -113,3 +113,8 @@ class Maze:
         if destination not in self.get_neighbors(source):
             raise ValueError("destination is not a valid neighbor of source")
         return self.get_cell(destination).cost
+
+    def reset(self) -> None:
+        self.grid = [
+            [Cell() for _ in range(self.cols)] for _ in range(self.rows)
+        ]
