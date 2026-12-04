@@ -527,3 +527,116 @@ class TestMaze(unittest.TestCase):
                     with self.assertRaises(error):
                         method(position, *arguments)
                     self.assertEqual(maze.grid, original_grid)
+
+    def test_interior_neighbors_follow_cardinal_order(self) -> None:
+        maze = Maze(3, 3)
+
+        self.assertEqual(
+            maze.get_neighbors((1, 1)),
+            [(0, 1), (1, 2), (2, 1), (1, 0)],
+        )
+
+    def test_corner_neighbors_exclude_out_of_bounds_positions(self) -> None:
+        maze = Maze(3, 3)
+
+        self.assertEqual(maze.get_neighbors((0, 0)), [(0, 1), (1, 0)])
+        self.assertEqual(maze.get_neighbors((2, 2)), [(1, 2), (2, 1)])
+
+    def test_edge_cell_has_three_ordered_neighbors(self) -> None:
+        maze = Maze(3, 3)
+
+        self.assertEqual(maze.get_neighbors((0, 1)), [(0, 2), (1, 1), (0, 0)])
+
+    def test_all_neighbors_are_cardinal_and_within_bounds(self) -> None:
+        maze = Maze(3, 4)
+
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                with self.subTest(position=(row, column)):
+                    for neighbor_row, neighbor_column in maze.get_neighbors(
+                        (row, column)
+                    ):
+                        self.assertTrue(0 <= neighbor_row < maze.rows)
+                        self.assertTrue(0 <= neighbor_column < maze.cols)
+                        self.assertEqual(
+                            abs(neighbor_row - row) + abs(neighbor_column - column),
+                            1,
+                        )
+
+    def test_walls_are_excluded_from_neighbors(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((0, 1))
+        maze.set_wall((1, 2))
+
+        self.assertEqual(maze.get_neighbors((1, 1)), [(2, 1), (1, 0)])
+
+    def test_weighted_cells_remain_neighbors_in_direction_order(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((0, 1), 9)
+        maze.set_cost((2, 1), 5)
+
+        self.assertEqual(
+            maze.get_neighbors((1, 1)),
+            [(0, 1), (1, 2), (2, 1), (1, 0)],
+        )
+
+    def test_surrounded_cell_has_no_neighbors(self) -> None:
+        maze = Maze(3, 3)
+        for position in ((0, 1), (1, 2), (2, 1), (1, 0)):
+            maze.set_wall(position)
+
+        self.assertEqual(maze.get_neighbors((1, 1)), [])
+
+    def test_wall_position_has_no_neighbors(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+
+        self.assertEqual(maze.get_neighbors((1, 1)), [])
+        self.assertTrue(maze.get_cell((1, 1)).is_wall)
+
+    def test_single_cell_maze_has_no_neighbors(self) -> None:
+        maze = Maze(1, 1)
+
+        self.assertEqual(maze.get_neighbors((0, 0)), [])
+
+    def test_single_row_neighbors(self) -> None:
+        maze = Maze(1, 4)
+
+        self.assertEqual(maze.get_neighbors((0, 1)), [(0, 2), (0, 0)])
+
+    def test_single_column_neighbors(self) -> None:
+        maze = Maze(4, 1)
+
+        self.assertEqual(maze.get_neighbors((1, 0)), [(0, 0), (2, 0)])
+
+    def test_get_neighbors_rejects_malformed_positions(self) -> None:
+        maze = Maze(3, 3)
+
+        for position in ((1.5, 0), (True, 0), (1,), (1, 2, 3), [1, 0], None):
+            with self.subTest(position=position):
+                with self.assertRaisesRegex(
+                    TypeError, "^position must be a tuple of two integers$"
+                ):
+                    maze.get_neighbors(position)
+
+    def test_get_neighbors_rejects_out_of_bounds_positions(self) -> None:
+        maze = Maze(3, 3)
+
+        for position in ((-1, 0), (0, -1), (3, 0), (0, 3)):
+            with self.subTest(position=position):
+                with self.assertRaises(IndexError):
+                    maze.get_neighbors(position)
+
+    def test_neighbor_lookup_is_repeatable_and_does_not_modify_grid(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((0, 1))
+        maze.set_cost((2, 1), 8)
+        original_grid = [row[:] for row in maze.grid]
+
+        first = maze.get_neighbors((1, 1))
+        second = maze.get_neighbors((1, 1))
+
+        self.assertEqual(first, second)
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                self.assertIs(maze.grid[row][column], original_grid[row][column])

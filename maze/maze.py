@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from maze.cell import Cell
-from maze.coordinates import Coordinate
+from maze.coordinates import Coordinate, DIRECTIONS
 
 
 class Maze:
@@ -60,3 +60,21 @@ class Maze:
         cell = self.get_cell(position)
         row, column = position
         self.grid[row][column] = replace(cell, cost=cost)
+
+    def get_neighbors(self, position: Coordinate) -> list[Coordinate]:
+        self._validate_position(position)
+        row, column = position
+        if self.grid[row][column].is_wall:
+            return []
+
+        neighbors: list[Coordinate] = []
+        for row_offset, column_offset in DIRECTIONS:
+            neighbor_row = row + row_offset
+            neighbor_column = column + column_offset
+            if (
+                0 <= neighbor_row < self.rows
+                and 0 <= neighbor_column < self.cols
+                and not self.grid[neighbor_row][neighbor_column].is_wall
+            ):
+                neighbors.append((neighbor_row, neighbor_column))
+        return neighbors
