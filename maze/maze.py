@@ -19,6 +19,8 @@ class Maze:
         self.grid: list[list[Cell]] = [
             [Cell() for _ in range(cols)] for _ in range(rows)
         ]
+        self.start: Coordinate = (0, 0)
+        self.goal: Coordinate = (rows - 1, cols - 1)
 
     def get_cell(self, position: Coordinate) -> Cell:
         row, column = position
