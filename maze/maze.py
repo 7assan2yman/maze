@@ -160,3 +160,65 @@ class Maze:
             ],
         }
         return json.dumps(data, sort_keys=True)
+
+    @classmethod
+    def from_json(cls, json_string: str) -> "Maze":
+        if not isinstance(json_string, str):
+            raise TypeError("json_string must be a string")
+
+        data = json.loads(json_string)
+        if not isinstance(data, dict):
+            raise TypeError("maze JSON must be an object")
+        if data.keys() != {"rows", "cols", "start", "goal", "grid"}:
+            raise ValueError("maze JSON must contain rows, cols, start, goal, and grid")
+
+        maze = cls(data["rows"], data["cols"])
+
+        endpoints: dict[str, Coordinate] = {}
+        for name in ("start", "goal"):
+            value = data[name]
+            if not isinstance(value, list):
+                raise TypeError(f"{name} must be an array of two integers")
+            position = tuple(value)
+            try:
+                maze._validate_position(position)
+            except TypeError as exc:
+                raise TypeError(f"{name} must be an array of two integers") from exc
+            except IndexError as exc:
+                raise ValueError(
+                    f"{name} {position} is outside maze boundaries"
+                ) from exc
+            endpoints[name] = position
+
+        grid_data = data["grid"]
+        if not isinstance(grid_data, list):
+            raise TypeError("grid must be an array of rows")
+        if len(grid_data) != maze.rows:
+            raise ValueError(f"grid must contain {maze.rows} rows")
+
+        grid: list[list[Cell]] = []
+        for row_data in grid_data:
+            if not isinstance(row_data, list):
+                raise TypeError("grid rows must be arrays")
+            if len(row_data) != maze.cols:
+                raise ValueError(f"grid rows must contain {maze.cols} cells")
+
+            row: list[Cell] = []
+            for cell_data in row_data:
+                if not isinstance(cell_data, dict):
+                    raise TypeError("grid cells must be objects")
+                if cell_data.keys() != {"is_wall", "cost"}:
+                    raise ValueError("grid cells must contain is_wall and cost")
+                row.append(Cell(is_wall=cell_data["is_wall"], cost=cell_data["cost"]))
+            grid.append(row)
+
+        if any(
+            grid[row][column].is_wall
+            for row, column in (endpoints["start"], endpoints["goal"])
+        ):
+            raise ValueError("start and goal cells must be walkable")
+
+        maze.start = endpoints["start"]
+        maze.goal = endpoints["goal"]
+        maze.grid = grid
+        return maze

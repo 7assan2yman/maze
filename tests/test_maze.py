@@ -1344,3 +1344,247 @@ class TestMaze(unittest.TestCase):
         maze.restore_snapshot(saved)
 
         self.assertEqual(json.loads(maze.to_json()), expected)
+
+    def test_from_json_round_trips_default_maze(self) -> None:
+        original = Maze(3, 4)
+
+        restored = Maze.from_json(original.to_json())
+
+        self.assertIsInstance(restored, Maze)
+        self.assertEqual((restored.rows, restored.cols), (3, 4))
+        self.assertEqual(
+            (restored.start, restored.goal),
+            (original.start, original.goal),
+        )
+        self.assertEqual(restored.snapshot(), original.snapshot())
+        self.assertEqual(restored.to_json(), original.to_json())
+        self.assertIsNot(restored.grid, original.grid)
+        self.assertIsNot(restored.grid[0], original.grid[0])
+        self.assertIsNot(restored.get_cell((0, 0)), original.get_cell((0, 0)))
+
+    def test_from_json_preserves_walls_costs_and_layout(self) -> None:
+        original = Maze(3, 4)
+        original.set_wall((1, 2))
+        original.set_cost((1, 2), 5)
+        original.set_cost((0, 2), 7)
+        original.set_cost(original.start, 3)
+        original.set_cost(original.goal, 9)
+
+        restored = Maze.from_json(original.to_json())
+
+        self.assertEqual(restored.snapshot(), original.snapshot())
+        self.assertEqual(restored.get_cell((1, 2)), Cell(is_wall=True, cost=5))
+        self.assertEqual(restored.get_cell((0, 2)), Cell(cost=7))
+        self.assertEqual(restored.get_cell(restored.start), Cell(cost=3))
+        self.assertEqual(restored.get_cell(restored.goal), Cell(cost=9))
+        self.assertEqual(restored.get_cell((2, 0)), Cell())
+        self.assertEqual(restored.to_json(), original.to_json())
+
+    def test_from_json_preserves_nondefault_endpoints(self) -> None:
+        original = Maze(3, 3)
+        original.start = (0, 1)
+        original.goal = (2, 1)
+        original.set_wall((0, 0))
+        original.set_wall((2, 2))
+        original.set_cost(original.start, 4)
+
+        restored = Maze.from_json(original.to_json())
+
+        self.assertEqual(restored.start, (0, 1))
+        self.assertEqual(restored.goal, (2, 1))
+        self.assertEqual(restored.snapshot(), original.snapshot())
+        self.assertTrue(restored.get_cell((0, 0)).is_wall)
+        self.assertTrue(restored.get_cell((2, 2)).is_wall)
+        self.assertFalse(restored.get_cell(restored.start).is_wall)
+        self.assertFalse(restored.get_cell(restored.goal).is_wall)
+
+    def test_from_json_loads_single_cell_row_and_column(self) -> None:
+        for rows, cols, wall in ((1, 1, None), (1, 4, (0, 1)), (4, 1, (1, 0))):
+            with self.subTest(rows=rows, cols=cols):
+                original = Maze(rows, cols)
+                original.set_cost(original.goal, 8)
+                if wall is not None:
+                    original.set_wall(wall)
+
+                restored = Maze.from_json(original.to_json())
+
+                self.assertEqual(restored.snapshot(), original.snapshot())
+                self.assertEqual(
+                    (restored.start, restored.goal),
+                    (original.start, original.goal),
+                )
+                self.assertEqual(restored.to_json(), original.to_json())
+
+    def test_from_json_creates_independent_maze(self) -> None:
+        original = Maze(3, 3)
+        original.set_wall((1, 1))
+        original.set_cost((0, 1), 5)
+        original_state = original.snapshot()
+
+        restored = Maze.from_json(original.to_json())
+        restored.set_wall((1, 1), False)
+        restored.set_cost((0, 1), 9)
+
+        self.assertEqual(original.snapshot(), original_state)
+        self.assertEqual(original.get_cell((1, 1)), Cell(is_wall=True))
+        self.assertEqual(original.get_cell((0, 1)), Cell(cost=5))
+        self.assertEqual(restored.get_cell((1, 1)), Cell())
+        self.assertEqual(restored.get_cell((0, 1)), Cell(cost=9))
+
+    def test_from_json_rejects_nonstring_and_malformed_json(self) -> None:
+        for invalid in (None, b"{}", 1, []):
+            with self.subTest(input=invalid):
+                with self.assertRaises(TypeError):
+                    Maze.from_json(invalid)
+
+        for invalid in ("", "{invalid json}", "{"):
+            with self.subTest(input=invalid):
+                with self.assertRaises(ValueError):
+                    Maze.from_json(invalid)
+
+        for invalid in ("[]", "null", "3", '"maze"'):
+            with self.subTest(input=invalid):
+                with self.assertRaises(TypeError):
+                    Maze.from_json(invalid)
+
+    def test_from_json_rejects_missing_or_extra_top_level_fields(self) -> None:
+        valid = json.loads(Maze(3, 3).to_json())
+
+        for field in valid:
+            with self.subTest(missing=field):
+                data = valid.copy()
+                del data[field]
+                with self.assertRaises(ValueError):
+                    Maze.from_json(json.dumps(data))
+
+        data = valid.copy()
+        data["extra"] = 1
+        with self.assertRaises(ValueError):
+            Maze.from_json(json.dumps(data))
+
+    def test_from_json_reuses_dimension_validation(self) -> None:
+        valid = Maze(3, 3).to_json()
+        invalid_values = (
+            (0, ValueError),
+            (-1, ValueError),
+            (3.0, TypeError),
+            ("3", TypeError),
+            (True, TypeError),
+            (False, TypeError),
+            (None, TypeError),
+        )
+
+        for field in ("rows", "cols"):
+            for value, error in invalid_values:
+                with self.subTest(field=field, value=value):
+                    data = json.loads(valid)
+                    data[field] = value
+                    with self.assertRaises(error):
+                        Maze.from_json(json.dumps(data))
+
+    def test_from_json_rejects_invalid_endpoint_coordinates(self) -> None:
+        valid = Maze(3, 3).to_json()
+        invalid_values = (
+            (None, TypeError),
+            ("0,0", TypeError),
+            ([0], TypeError),
+            ([0, 0, 0], TypeError),
+            ([True, 0], TypeError),
+            ([0, False], TypeError),
+            ([0.5, 0], TypeError),
+            (["0", 0], TypeError),
+            ([-1, 0], ValueError),
+            ([0, -1], ValueError),
+            ([3, 0], ValueError),
+            ([0, 3], ValueError),
+        )
+
+        for field in ("start", "goal"):
+            for value, error in invalid_values:
+                with self.subTest(field=field, value=value):
+                    data = json.loads(valid)
+                    data[field] = value
+                    with self.assertRaises(error):
+                        Maze.from_json(json.dumps(data))
+
+    def test_from_json_rejects_invalid_grid_structure(self) -> None:
+        valid = json.loads(Maze(3, 3).to_json())
+        grid = valid["grid"]
+        invalid_grids = (
+            (None, TypeError),
+            ({}, TypeError),
+            (grid[:2], ValueError),
+            (grid + [grid[0]], ValueError),
+            (grid[:2] + [None], TypeError),
+            (grid[:2] + [grid[2][:2]], ValueError),
+            (grid[:2] + [grid[2] + [grid[2][0]]], ValueError),
+        )
+
+        for invalid, error in invalid_grids:
+            with self.subTest(grid=invalid):
+                data = valid.copy()
+                data["grid"] = invalid
+                with self.assertRaises(error):
+                    Maze.from_json(json.dumps(data))
+
+    def test_from_json_rejects_malformed_cells(self) -> None:
+        valid = Maze(3, 3).to_json()
+        invalid_cells = (
+            (None, TypeError),
+            ([], TypeError),
+            ({}, ValueError),
+            ({"is_wall": False}, ValueError),
+            ({"cost": 1}, ValueError),
+            ({"is_wall": False, "cost": 1, "extra": 1}, ValueError),
+            ({"is_wall": "false", "cost": 1}, TypeError),
+            ({"is_wall": 0, "cost": 1}, TypeError),
+            ({"is_wall": None, "cost": 1}, TypeError),
+            ({"is_wall": False, "cost": 0}, ValueError),
+            ({"is_wall": False, "cost": -1}, ValueError),
+            ({"is_wall": False, "cost": True}, TypeError),
+            ({"is_wall": False, "cost": 1.5}, TypeError),
+            ({"is_wall": False, "cost": "5"}, TypeError),
+            ({"is_wall": False, "cost": None}, TypeError),
+        )
+
+        for invalid, error in invalid_cells:
+            with self.subTest(cell=invalid):
+                data = json.loads(valid)
+                data["grid"][1][1] = invalid
+                with self.assertRaises(error):
+                    Maze.from_json(json.dumps(data))
+
+    def test_from_json_rejects_walled_endpoints(self) -> None:
+        valid = Maze(3, 3).to_json()
+
+        for endpoint in ("start", "goal"):
+            with self.subTest(endpoint=endpoint):
+                data = json.loads(valid)
+                row, column = data[endpoint]
+                data["grid"][row][column]["is_wall"] = True
+                with self.assertRaises(ValueError):
+                    Maze.from_json(json.dumps(data))
+
+        data = json.loads(valid)
+        data["start"] = [0, 1]
+        data["grid"][0][1]["is_wall"] = True
+        with self.assertRaises(ValueError):
+            Maze.from_json(json.dumps(data))
+
+    def test_loaded_maze_supports_existing_grid_operations(self) -> None:
+        original = Maze(3, 3)
+        original.set_wall((1, 1))
+        original.set_cost((0, 1), 7)
+        loaded = Maze.from_json(original.to_json())
+
+        self.assertNotIn((1, 1), loaded.get_neighbors((1, 0)))
+        self.assertEqual(loaded.move(loaded.start, (0, 1)), (0, 1))
+        self.assertEqual(loaded.get_movement_cost(loaded.start, (0, 1)), 7)
+
+        loaded.set_wall((1, 1), False)
+        loaded.set_cost((1, 1), 4)
+        saved = loaded.snapshot()
+        loaded.reset()
+        self.assertEqual(loaded.get_cell((1, 1)), Cell())
+        loaded.restore_snapshot(saved)
+        self.assertEqual(loaded.get_cell((1, 1)), Cell(cost=4))
