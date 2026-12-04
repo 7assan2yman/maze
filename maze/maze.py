@@ -6,6 +6,9 @@ from maze.cell import Cell
 from maze.coordinates import Coordinate, DIRECTIONS
 
 
+MazeSnapshot = tuple[tuple[Cell, ...], ...]
+
+
 class Maze:
     """A grid of initially walkable cells."""
 
@@ -118,3 +121,28 @@ class Maze:
         self.grid = [
             [Cell() for _ in range(self.cols)] for _ in range(self.rows)
         ]
+
+    def snapshot(self) -> MazeSnapshot:
+        return tuple(tuple(row) for row in self.grid)
+
+    def restore_snapshot(self, snapshot: MazeSnapshot) -> None:
+        if not isinstance(snapshot, tuple):
+            raise TypeError("snapshot must be a tuple of rows")
+        if len(snapshot) != self.rows:
+            raise ValueError(f"snapshot must contain {self.rows} rows")
+
+        for row in snapshot:
+            if not isinstance(row, tuple):
+                raise TypeError("snapshot rows must be tuples")
+            if len(row) != self.cols:
+                raise ValueError(f"snapshot rows must contain {self.cols} cells")
+            if any(not isinstance(cell, Cell) for cell in row):
+                raise TypeError("snapshot cells must be Cell instances")
+
+        if any(
+            snapshot[row][column].is_wall
+            for row, column in (self.start, self.goal)
+        ):
+            raise ValueError("snapshot cannot place a wall at the start or goal")
+
+        self.grid = [list(row) for row in snapshot]

@@ -1,7 +1,8 @@
 import unittest
+from dataclasses import FrozenInstanceError
 
 from maze.cell import Cell
-from maze.maze import Maze
+from maze.maze import Maze, MazeSnapshot
 
 
 class TestMaze(unittest.TestCase):
@@ -1036,3 +1037,190 @@ class TestMaze(unittest.TestCase):
 
         maze.set_wall((1, 1))
         self.assertIsNone(maze.move((1, 0), (0, 1)))
+
+    def test_snapshot_captures_grid_without_modifying_maze(self) -> None:
+        maze = Maze(3, 4)
+        maze.set_wall((1, 2))
+        maze.set_cost((1, 2), 5)
+        maze.set_cost(maze.start, 3)
+        maze.set_cost(maze.goal, 9)
+        original_grid = maze.grid
+
+        saved: MazeSnapshot = maze.snapshot()
+
+        self.assertIs(maze.grid, original_grid)
+        self.assertIsInstance(saved, tuple)
+        self.assertEqual(len(saved), 3)
+        self.assertTrue(all(isinstance(row, tuple) and len(row) == 4 for row in saved))
+        self.assertEqual(saved[1][2], Cell(is_wall=True, cost=5))
+        self.assertEqual(saved[0][0], Cell(cost=3))
+        self.assertEqual(saved[2][3], Cell(cost=9))
+        self.assertEqual(saved[0][1], Cell())
+        self.assertIs(saved[1][2], maze.get_cell((1, 2)))
+
+    def test_snapshot_structure_and_cells_are_immutable(self) -> None:
+        saved = Maze(2, 2).snapshot()
+
+        with self.assertRaises(TypeError):
+            saved[0][0] = Cell(cost=3)
+        with self.assertRaises(FrozenInstanceError):
+            saved[0][0].cost = 3
+
+    def test_snapshot_survives_wall_cost_changes_and_reset(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 1), 5)
+        saved = maze.snapshot()
+
+        maze.set_cost((1, 1), 9)
+        maze.set_wall((0, 1))
+        self.assertEqual(saved[1][1].cost, 5)
+        self.assertFalse(saved[0][1].is_wall)
+
+        maze.reset()
+        self.assertEqual(saved[1][1].cost, 5)
+        self.assertFalse(saved[0][1].is_wall)
+
+    def test_snapshots_compare_by_grid_contents(self) -> None:
+        maze = Maze(3, 3)
+        first = maze.snapshot()
+        second = maze.snapshot()
+
+        self.assertEqual(first, second)
+        maze.set_wall((1, 1))
+        self.assertNotEqual(first, maze.snapshot())
+
+    def test_restore_snapshot_rebuilds_grid_and_preserves_maze_properties(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((1, 1), 6)
+        maze.set_cost((0, 1), 7)
+        maze.set_cost(maze.start, 3)
+        maze.set_cost(maze.goal, 9)
+        saved = maze.snapshot()
+        start, goal = maze.start, maze.goal
+
+        maze.reset()
+        maze.set_wall((1, 2))
+        old_grid = maze.grid
+        result = maze.restore_snapshot(saved)
+
+        self.assertIsNone(result)
+        self.assertIsNot(maze.grid, old_grid)
+        self.assertIsInstance(maze.grid, list)
+        self.assertTrue(all(isinstance(row, list) for row in maze.grid))
+        self.assertEqual(maze.snapshot(), saved)
+        self.assertEqual((maze.rows, maze.cols), (3, 3))
+        self.assertEqual((maze.start, maze.goal), (start, goal))
+        self.assertIs(maze.get_cell((1, 1)), saved[1][1])
+        self.assertEqual(maze.get_cell((1, 1)), Cell(is_wall=True, cost=6))
+        self.assertEqual(maze.get_cell((0, 1)).cost, 7)
+        self.assertEqual(maze.move(maze.start, (0, 1)), (0, 1))
+        self.assertEqual(maze.get_movement_cost(maze.start, (0, 1)), 7)
+        self.assertNotIn((1, 1), maze.get_neighbors((1, 0)))
+
+    def test_restore_snapshot_is_reusable_and_does_not_change_snapshot(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((0, 1), 5)
+        saved = maze.snapshot()
+
+        for _ in range(2):
+            maze.reset()
+            maze.restore_snapshot(saved)
+            self.assertEqual(maze.snapshot(), saved)
+
+        maze.set_wall((1, 1), False)
+        maze.set_cost((0, 1), 8)
+        self.assertTrue(saved[1][1].is_wall)
+        self.assertEqual(saved[0][1].cost, 5)
+
+    def test_restore_rejects_invalid_structure_without_changing_maze(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_cost((0, 1), 4)
+        before = maze.snapshot()
+        old_grid = maze.grid
+        valid = Maze(3, 3).snapshot()
+        invalid_snapshots = (
+            None,
+            [],
+            valid[:2] + (list(valid[2]),),
+            valid[:2] + (valid[2][:2] + (1,),),
+        )
+
+        for invalid in invalid_snapshots:
+            with self.subTest(snapshot=invalid):
+                with self.assertRaises(TypeError):
+                    maze.restore_snapshot(invalid)
+                self.assertIs(maze.grid, old_grid)
+                self.assertEqual(maze.snapshot(), before)
+
+    def test_restore_rejects_wrong_dimensions_without_changing_maze(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 1), 6)
+        before = maze.snapshot()
+        old_grid = maze.grid
+        valid = Maze(3, 3).snapshot()
+        invalid_snapshots = (
+            valid[:2],
+            valid + (valid[0],),
+            valid[:2] + (valid[2][:2],),
+            valid[:2] + (valid[2] + (Cell(),),),
+        )
+
+        for invalid in invalid_snapshots:
+            with self.subTest(snapshot=invalid):
+                with self.assertRaises(ValueError):
+                    maze.restore_snapshot(invalid)
+                self.assertIs(maze.grid, old_grid)
+                self.assertEqual(maze.snapshot(), before)
+
+    def test_restore_rejects_endpoint_walls_without_changing_maze(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 1), 6)
+        before = maze.snapshot()
+        old_grid = maze.grid
+        valid = Maze(3, 3).snapshot()
+        invalid_snapshots = (
+            ((Cell(is_wall=True),) + valid[0][1:],) + valid[1:],
+            valid[:-1] + (valid[-1][:-1] + (Cell(is_wall=True),),),
+        )
+
+        for invalid in invalid_snapshots:
+            with self.subTest(snapshot=invalid):
+                with self.assertRaises(ValueError):
+                    maze.restore_snapshot(invalid)
+                self.assertIs(maze.grid, old_grid)
+                self.assertEqual(maze.snapshot(), before)
+
+    def test_snapshots_work_for_single_cell_row_and_column(self) -> None:
+        for rows, cols, wall in ((1, 1, None), (1, 4, (0, 1)), (4, 1, (1, 0))):
+            with self.subTest(rows=rows, cols=cols):
+                maze = Maze(rows, cols)
+                maze.set_cost(maze.goal, 8)
+                if wall is not None:
+                    maze.set_wall(wall)
+                saved = maze.snapshot()
+
+                maze.reset()
+                maze.restore_snapshot(saved)
+
+                self.assertEqual(maze.snapshot(), saved)
+                self.assertEqual((maze.rows, maze.cols), (rows, cols))
+                self.assertEqual(maze.get_cell(maze.goal).cost, 8)
+
+    def test_restoring_snapshot_does_not_affect_other_maze(self) -> None:
+        first = Maze(3, 3)
+        second = Maze(3, 3)
+        first.set_wall((1, 1))
+        saved = first.snapshot()
+        second.set_cost((1, 1), 7)
+        second_before = second.snapshot()
+        second_grid = second.grid
+
+        first.reset()
+        first.restore_snapshot(saved)
+
+        self.assertEqual(first.snapshot(), saved)
+        self.assertIs(second.grid, second_grid)
+        self.assertEqual(second.snapshot(), second_before)
