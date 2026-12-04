@@ -1,5 +1,7 @@
 """Two-dimensional maze grid."""
 
+from dataclasses import replace
+
 from maze.cell import Cell
 from maze.coordinates import Coordinate
 
@@ -25,3 +27,14 @@ class Maze:
     def get_cell(self, position: Coordinate) -> Cell:
         row, column = position
         return self.grid[row][column]
+
+    def set_wall(self, position: Coordinate, is_wall: bool = True) -> None:
+        if is_wall is True and position in (self.start, self.goal):
+            raise ValueError("Cannot place a wall at the start or goal position")
+
+        row, column = position
+        cell = self.grid[row][column]
+        if cell.is_wall is is_wall:
+            return
+
+        self.grid[row][column] = replace(cell, is_wall=is_wall)

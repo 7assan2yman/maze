@@ -191,3 +191,123 @@ class TestMaze(unittest.TestCase):
             with self.subTest(rows=rows, cols=cols):
                 with self.assertRaisesRegex(TypeError, f"^{name} must be an integer$"):
                     Maze(rows, cols)
+
+    def test_default_set_wall_places_wall(self) -> None:
+        maze = Maze(3, 3)
+
+        maze.set_wall((1, 1))
+
+        self.assertTrue(maze.get_cell((1, 1)).is_wall)
+
+    def test_explicit_true_places_wall(self) -> None:
+        maze = Maze(3, 3)
+
+        maze.set_wall((1, 1), True)
+
+        self.assertTrue(maze.get_cell((1, 1)).is_wall)
+
+    def test_false_removes_wall(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+
+        maze.set_wall((1, 1), False)
+
+        self.assertFalse(maze.get_cell((1, 1)).is_wall)
+
+    def test_set_wall_replaces_cell_without_mutating_original(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        maze.set_wall((1, 1))
+
+        self.assertIsNot(maze.get_cell((1, 1)), original)
+        self.assertFalse(original.is_wall)
+
+    def test_wall_changes_preserve_movement_cost(self) -> None:
+        maze = Maze(3, 3)
+        maze.grid[1][1] = Cell(cost=5)
+
+        maze.set_wall((1, 1))
+        self.assertTrue(maze.get_cell((1, 1)).is_wall)
+        self.assertEqual(maze.get_cell((1, 1)).cost, 5)
+
+        maze.set_wall((1, 1), False)
+        self.assertFalse(maze.get_cell((1, 1)).is_wall)
+        self.assertEqual(maze.get_cell((1, 1)).cost, 5)
+
+    def test_wall_change_affects_only_target_cell(self) -> None:
+        maze = Maze(3, 3)
+        original_grid = [[cell for cell in row] for row in maze.grid]
+
+        maze.set_wall((1, 1))
+
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                if (row, column) != (1, 1):
+                    self.assertIs(maze.grid[row][column], original_grid[row][column])
+        self.assertEqual((maze.rows, maze.cols), (3, 3))
+
+    def test_repeated_wall_placement_keeps_cell(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        wall = maze.get_cell((1, 1))
+
+        maze.set_wall((1, 1))
+
+        self.assertIs(maze.get_cell((1, 1)), wall)
+        self.assertTrue(wall.is_wall)
+
+    def test_repeated_wall_removal_keeps_cell(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        maze.set_wall((1, 1), False)
+        walkable = maze.get_cell((1, 1))
+
+        maze.set_wall((1, 1), False)
+
+        self.assertIs(maze.get_cell((1, 1)), walkable)
+        self.assertFalse(walkable.is_wall)
+
+    def test_start_and_goal_cannot_be_walls(self) -> None:
+        maze = Maze(3, 3)
+
+        for position in (maze.start, maze.goal):
+            with self.subTest(position=position):
+                with self.assertRaisesRegex(
+                    ValueError, "Cannot place a wall at the start or goal position"
+                ):
+                    maze.set_wall(position)
+                self.assertFalse(maze.get_cell(position).is_wall)
+
+    def test_single_cell_maze_rejects_wall_placement(self) -> None:
+        maze = Maze(1, 1)
+
+        with self.assertRaises(ValueError):
+            maze.set_wall((0, 0))
+
+        self.assertFalse(maze.get_cell((0, 0)).is_wall)
+
+    def test_removing_wall_at_endpoints_is_permitted(self) -> None:
+        maze = Maze(3, 3)
+
+        for position in (maze.start, maze.goal):
+            with self.subTest(position=position):
+                original = maze.get_cell(position)
+                maze.set_wall(position, False)
+                self.assertIs(maze.get_cell(position), original)
+
+                row, column = position
+                maze.grid[row][column] = Cell(is_wall=True, cost=5)
+                maze.set_wall(position, False)
+                self.assertFalse(maze.get_cell(position).is_wall)
+                self.assertEqual(maze.get_cell(position).cost, 5)
+
+    def test_invalid_wall_status_leaves_cell_unchanged(self) -> None:
+        maze = Maze(3, 3)
+        original = maze.get_cell((1, 1))
+
+        for is_wall in (0, 1, "yes", None):
+            with self.subTest(is_wall=is_wall):
+                with self.assertRaisesRegex(TypeError, "is_wall must be a boolean"):
+                    maze.set_wall((1, 1), is_wall)
+                self.assertIs(maze.get_cell((1, 1)), original)
