@@ -640,3 +640,144 @@ class TestMaze(unittest.TestCase):
         for row in range(maze.rows):
             for column in range(maze.cols):
                 self.assertIs(maze.grid[row][column], original_grid[row][column])
+
+    def test_move_supports_all_cardinal_directions(self) -> None:
+        maze = Maze(5, 5)
+        movements = (
+            ((-1, 0), (1, 2)),
+            ((0, 1), (2, 3)),
+            ((1, 0), (3, 2)),
+            ((0, -1), (2, 1)),
+        )
+
+        for direction, destination in movements:
+            with self.subTest(direction=direction):
+                self.assertEqual(maze.move((2, 2), direction), destination)
+
+    def test_move_returns_none_at_all_boundaries(self) -> None:
+        maze = Maze(3, 3)
+        blocked_moves = (
+            ((0, 1), (-1, 0)),
+            ((1, 2), (0, 1)),
+            ((2, 1), (1, 0)),
+            ((1, 0), (0, -1)),
+        )
+
+        for position, direction in blocked_moves:
+            with self.subTest(position=position, direction=direction):
+                self.assertIsNone(maze.move(position, direction))
+
+    def test_move_cannot_enter_wall(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 2))
+
+        self.assertIsNone(maze.move((1, 1), (0, 1)))
+
+    def test_move_cannot_leave_wall(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+
+        self.assertIsNone(maze.move((1, 1), (0, 1)))
+
+    def test_move_from_surrounded_cell_is_blocked(self) -> None:
+        maze = Maze(3, 3)
+        for position in ((0, 1), (1, 2), (2, 1), (1, 0)):
+            maze.set_wall(position)
+
+        for direction in ((-1, 0), (0, 1), (1, 0), (0, -1)):
+            with self.subTest(direction=direction):
+                self.assertIsNone(maze.move((1, 1), direction))
+
+    def test_move_can_enter_weighted_cell(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 2), 9)
+
+        self.assertEqual(maze.move((1, 1), (0, 1)), (1, 2))
+
+    def test_move_rejects_unsupported_directions(self) -> None:
+        maze = Maze(5, 5)
+
+        for direction in ((0, 0), (1, 1), (-1, -1), (2, 0), (0, 3)):
+            with self.subTest(direction=direction):
+                with self.assertRaises(ValueError):
+                    maze.move((2, 2), direction)
+
+    def test_move_rejects_malformed_directions(self) -> None:
+        maze = Maze(3, 3)
+
+        for direction in (
+            (1.5, 0),
+            (0, 1.5),
+            ("1", 0),
+            (0, "1"),
+            (True, 0),
+            (0, False),
+            (1,),
+            (1, 0, 0),
+            [1, 0],
+            None,
+        ):
+            with self.subTest(direction=direction):
+                with self.assertRaises(TypeError):
+                    maze.move((1, 1), direction)
+
+    def test_move_rejects_invalid_starting_positions(self) -> None:
+        maze = Maze(3, 3)
+        invalid_positions = (
+            ((-1, 0), IndexError),
+            ((0, -1), IndexError),
+            ((3, 0), IndexError),
+            ((0, 3), IndexError),
+            ((1.5, 0), TypeError),
+            ((True, 0), TypeError),
+            ([1, 0], TypeError),
+            (None, TypeError),
+        )
+
+        for position, error in invalid_positions:
+            with self.subTest(position=position):
+                with self.assertRaises(error):
+                    maze.move(position, (0, 1))
+
+    def test_single_cell_maze_cannot_move(self) -> None:
+        maze = Maze(1, 1)
+
+        for direction in ((-1, 0), (0, 1), (1, 0), (0, -1)):
+            with self.subTest(direction=direction):
+                self.assertIsNone(maze.move((0, 0), direction))
+
+    def test_single_row_movement(self) -> None:
+        maze = Maze(1, 4)
+
+        self.assertEqual(maze.move((0, 1), (0, 1)), (0, 2))
+        self.assertIsNone(maze.move((0, 1), (-1, 0)))
+
+    def test_single_column_movement(self) -> None:
+        maze = Maze(4, 1)
+
+        self.assertEqual(maze.move((1, 0), (1, 0)), (2, 0))
+        self.assertIsNone(maze.move((1, 0), (0, 1)))
+
+    def test_move_allows_start_and_goal(self) -> None:
+        maze = Maze(2, 2)
+
+        self.assertEqual(maze.move(maze.start, (0, 1)), (0, 1))
+        self.assertEqual(maze.move((0, 1), (1, 0)), maze.goal)
+
+    def test_move_is_repeatable_and_read_only(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_cost((1, 2), 5)
+        position = (1, 1)
+        original_grid = [row[:] for row in maze.grid]
+        start, goal = maze.start, maze.goal
+
+        first = maze.move(position, (0, 1))
+        second = maze.move(position, (0, 1))
+
+        self.assertEqual(first, (1, 2))
+        self.assertEqual(second, first)
+        self.assertEqual(position, (1, 1))
+        self.assertEqual((maze.start, maze.goal), (start, goal))
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                self.assertIs(maze.grid[row][column], original_grid[row][column])

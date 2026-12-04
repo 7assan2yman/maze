@@ -78,3 +78,27 @@ class Maze:
             ):
                 neighbors.append((neighbor_row, neighbor_column))
         return neighbors
+
+    def move(
+        self,
+        position: Coordinate,
+        direction: Coordinate,
+    ) -> Coordinate | None:
+        neighbors = self.get_neighbors(position)
+        if not isinstance(direction, tuple) or len(direction) != 2:
+            raise TypeError("direction must be a tuple of two integers")
+
+        row_offset, column_offset = direction
+        if (
+            isinstance(row_offset, bool)
+            or not isinstance(row_offset, int)
+            or isinstance(column_offset, bool)
+            or not isinstance(column_offset, int)
+        ):
+            raise TypeError("direction must be a tuple of two integers")
+        if direction not in DIRECTIONS:
+            raise ValueError("direction must be one of the four cardinal offsets")
+
+        row, column = position
+        destination = (row + row_offset, column + column_offset)
+        return destination if destination in neighbors else None
