@@ -8,6 +8,12 @@ class Maze:
     """A grid of initially walkable cells."""
 
     def __init__(self, rows: int, cols: int) -> None:
+        for name, value in (("rows", rows), ("cols", cols)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer")
+            if value <= 0:
+                raise ValueError(f"{name} must be positive")
+
         self.rows = rows
         self.cols = cols
         self.grid: list[list[Cell]] = [

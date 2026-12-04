@@ -78,3 +78,44 @@ class TestMaze(unittest.TestCase):
         self.assertEqual(len(maze.grid), 1)
         self.assertEqual(len(maze.grid[0]), 1)
         self.assertIsInstance(maze.get_cell((0, 0)), Cell)
+
+    def test_zero_dimensions_are_rejected(self) -> None:
+        for rows, cols, name in ((0, 5, "rows"), (5, 0, "cols")):
+            with self.subTest(rows=rows, cols=cols):
+                with self.assertRaisesRegex(ValueError, f"^{name} must be positive$"):
+                    Maze(rows, cols)
+
+    def test_negative_dimensions_are_rejected(self) -> None:
+        for rows, cols, name in ((-1, 5, "rows"), (5, -3, "cols")):
+            with self.subTest(rows=rows, cols=cols):
+                with self.assertRaisesRegex(ValueError, f"^{name} must be positive$"):
+                    Maze(rows, cols)
+
+    def test_float_dimensions_are_rejected(self) -> None:
+        for rows, cols, name in ((5.0, 5, "rows"), (5, 5.0, "cols")):
+            with self.subTest(rows=rows, cols=cols):
+                with self.assertRaisesRegex(TypeError, f"^{name} must be an integer$"):
+                    Maze(rows, cols)
+
+    def test_string_dimensions_are_rejected(self) -> None:
+        for rows, cols, name in (("5", 5, "rows"), (5, "5", "cols")):
+            with self.subTest(rows=rows, cols=cols):
+                with self.assertRaisesRegex(TypeError, f"^{name} must be an integer$"):
+                    Maze(rows, cols)
+
+    def test_boolean_dimensions_are_rejected(self) -> None:
+        for rows, cols, name in (
+            (True, 5, "rows"),
+            (False, 5, "rows"),
+            (5, True, "cols"),
+            (5, False, "cols"),
+        ):
+            with self.subTest(rows=rows, cols=cols):
+                with self.assertRaisesRegex(TypeError, f"^{name} must be an integer$"):
+                    Maze(rows, cols)
+
+    def test_none_dimensions_are_rejected(self) -> None:
+        for rows, cols, name in ((None, 5, "rows"), (5, None, "cols")):
+            with self.subTest(rows=rows, cols=cols):
+                with self.assertRaisesRegex(TypeError, f"^{name} must be an integer$"):
+                    Maze(rows, cols)
