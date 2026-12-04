@@ -84,12 +84,35 @@ python -m unittest
 
 The current test checks the output of the application entry point.
 
+## Development Commands
+
+If Make is available, these optional shortcuts run the same commands:
+
+```bash
+make run
+```
+
+Runs the application.
+
+```bash
+make test
+```
+
+Runs the automated tests. To use a different Python interpreter:
+
+```bash
+make test PYTHON=/path/to/python
+```
+
+The direct Python commands above also work without Make.
+
 ## Project Structure
 
 ```text
 maze/
 ├── .gitignore
 ├── README.md
+├── Makefile
 ├── main.py
 ├── pyproject.toml
 ├── maze/
