@@ -24,22 +24,39 @@ class Maze:
         self.start: Coordinate = (0, 0)
         self.goal: Coordinate = (rows - 1, cols - 1)
 
+    def _validate_position(self, position: Coordinate) -> None:
+        if not isinstance(position, tuple) or len(position) != 2:
+            raise TypeError("position must be a tuple of two integers")
+
+        row, column = position
+        if (
+            isinstance(row, bool)
+            or not isinstance(row, int)
+            or isinstance(column, bool)
+            or not isinstance(column, int)
+        ):
+            raise TypeError("position must be a tuple of two integers")
+
+        if not (0 <= row < self.rows and 0 <= column < self.cols):
+            raise IndexError(f"position {position} is outside the maze boundaries")
+
     def get_cell(self, position: Coordinate) -> Cell:
+        self._validate_position(position)
         row, column = position
         return self.grid[row][column]
 
     def set_wall(self, position: Coordinate, is_wall: bool = True) -> None:
+        cell = self.get_cell(position)
         if is_wall is True and position in (self.start, self.goal):
             raise ValueError("Cannot place a wall at the start or goal position")
 
         row, column = position
-        cell = self.grid[row][column]
         if cell.is_wall is is_wall:
             return
 
         self.grid[row][column] = replace(cell, is_wall=is_wall)
 
     def set_cost(self, position: Coordinate, cost: int) -> None:
+        cell = self.get_cell(position)
         row, column = position
-        cell = self.grid[row][column]
         self.grid[row][column] = replace(cell, cost=cost)

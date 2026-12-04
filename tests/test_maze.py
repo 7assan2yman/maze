@@ -458,3 +458,72 @@ class TestMaze(unittest.TestCase):
         self.assertEqual(first.get_cell((1, 1)).cost, 5)
         self.assertIs(second.get_cell((1, 1)), original)
         self.assertEqual(second.get_cell((1, 1)).cost, 1)
+
+    def test_get_cell_accepts_every_position_in_rectangular_maze(self) -> None:
+        maze = Maze(3, 4)
+
+        for row in range(maze.rows):
+            for column in range(maze.cols):
+                with self.subTest(position=(row, column)):
+                    self.assertIs(maze.get_cell((row, column)), maze.grid[row][column])
+
+    def test_get_cell_rejects_negative_positions(self) -> None:
+        maze = Maze(3, 4)
+
+        for position in ((-1, 0), (0, -1), (-1, -1)):
+            with self.subTest(position=position):
+                with self.assertRaises(IndexError) as error:
+                    maze.get_cell(position)
+                self.assertIn(str(position), str(error.exception))
+
+    def test_get_cell_rejects_out_of_bounds_positions(self) -> None:
+        maze = Maze(3, 4)
+
+        for position in ((3, 0), (0, 4), (10, 10)):
+            with self.subTest(position=position):
+                with self.assertRaises(IndexError) as error:
+                    maze.get_cell(position)
+                self.assertIn(str(position), str(error.exception))
+
+    def test_get_cell_rejects_malformed_positions(self) -> None:
+        maze = Maze(3, 4)
+
+        for position in (
+            (1.5, 2),
+            (1, 2.5),
+            ("1", 2),
+            (1, "2"),
+            (True, 2),
+            (1, False),
+            (1,),
+            (1, 2, 3),
+            [1, 2],
+            None,
+        ):
+            with self.subTest(position=position):
+                with self.assertRaisesRegex(
+                    TypeError, "^position must be a tuple of two integers$"
+                ):
+                    maze.get_cell(position)
+
+    def test_invalid_positions_cannot_modify_cells(self) -> None:
+        maze = Maze(3, 4)
+        original_grid = [row[:] for row in maze.grid]
+        invalid_positions = (
+            ((-1, 0), IndexError),
+            ((0, -1), IndexError),
+            ((-1, -1), IndexError),
+            ((3, 0), IndexError),
+            ((0, 4), IndexError),
+            ((10, 10), IndexError),
+            ((True, 0), TypeError),
+            ([0, 0], TypeError),
+            (None, TypeError),
+        )
+
+        for method, arguments in ((maze.set_wall, ()), (maze.set_cost, (5,))):
+            for position, error in invalid_positions:
+                with self.subTest(method=method.__name__, position=position):
+                    with self.assertRaises(error):
+                        method(position, *arguments)
+                    self.assertEqual(maze.grid, original_grid)
