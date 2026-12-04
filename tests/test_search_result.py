@@ -1,7 +1,9 @@
 import unittest
 from dataclasses import FrozenInstanceError, fields
 
+from maze.search.events import SearchEvent, SearchEventType
 from maze.search.result import SearchResult
+from maze.search.statistics import SearchStatistics
 
 
 class TestSearchResult(unittest.TestCase):
@@ -16,7 +18,10 @@ class TestSearchResult(unittest.TestCase):
         self.assertEqual(result.path[0], (0, 0))
         self.assertEqual(result.path[-1], (2, 2))
         self.assertEqual(len(result.path), 5)
-        self.assertEqual(tuple(field.name for field in fields(result)), ("found", "path"))
+        self.assertEqual(
+            tuple(field.name for field in fields(result)),
+            ("found", "path", "statistics", "events"),
+        )
 
     def test_repeated_coordinates_are_preserved(self) -> None:
         path = ((0, 0), (0, 1), (0, 0))
@@ -109,3 +114,122 @@ class TestSearchResult(unittest.TestCase):
         path = ((-1, 99), (8, 4))
 
         self.assertEqual(SearchResult(found=True, path=path).path, path)
+
+    def test_new_fields_default_without_breaking_existing_constructors(self) -> None:
+        for result in (
+            SearchResult(found=False),
+            SearchResult(found=True, path=((0, 0),)),
+            SearchResult(True, ((0, 0),)),
+        ):
+            with self.subTest(result=result):
+                self.assertIsNone(result.statistics)
+                self.assertEqual(result.events, ())
+
+    def test_successful_result_carries_matching_statistics(self) -> None:
+        statistics = SearchStatistics(3, 2, 2, 7)
+
+        result = SearchResult(
+            found=True,
+            path=((0, 0), (0, 1), (1, 1)),
+            statistics=statistics,
+        )
+
+        self.assertIs(result.statistics, statistics)
+        self.assertEqual(result.statistics.path_length, len(result.path) - 1)
+        self.assertEqual(result.statistics.path_cost, 7)
+
+    def test_unsuccessful_result_carries_exploration_data(self) -> None:
+        statistics = SearchStatistics(nodes_discovered=3, nodes_expanded=2)
+        events = (
+            SearchEvent(SearchEventType.DISCOVERED, (0, 0)),
+            SearchEvent(SearchEventType.EXPANDED, (0, 0)),
+        )
+
+        result = SearchResult(found=False, statistics=statistics, events=events)
+
+        self.assertEqual(result.path, ())
+        self.assertIs(result.statistics, statistics)
+        self.assertIsNone(result.statistics.path_length)
+        self.assertIsNone(result.statistics.path_cost)
+        self.assertIs(result.events, events)
+
+    def test_invalid_statistics_types_are_rejected(self) -> None:
+        for statistics in ({"nodes_discovered": 1}, "statistics", 1, []):
+            with self.subTest(statistics=statistics):
+                with self.assertRaises(TypeError):
+                    SearchResult(found=False, statistics=statistics)
+
+    def test_invalid_event_containers_and_entries_are_rejected(self) -> None:
+        event = SearchEvent(SearchEventType.DISCOVERED, (0, 0))
+        for events in ([], None, "events", ("discovered",), (event, None)):
+            with self.subTest(events=events):
+                with self.assertRaises(TypeError):
+                    SearchResult(found=False, events=events)
+
+    def test_statistics_must_match_result_path_metrics(self) -> None:
+        cases = (
+            (True, ((0, 0), (0, 1)), SearchStatistics(path_length=4, path_cost=4)),
+            (True, ((0, 0), (0, 1)), SearchStatistics()),
+            (False, (), SearchStatistics(path_length=0, path_cost=0)),
+        )
+        for found, path, statistics in cases:
+            with self.subTest(found=found, path=path, statistics=statistics):
+                with self.assertRaises(ValueError):
+                    SearchResult(found=found, path=path, statistics=statistics)
+
+    def test_trivial_success_accepts_zero_length_and_cost(self) -> None:
+        statistics = SearchStatistics(1, 0, 0, 0)
+
+        result = SearchResult(True, ((0, 0),), statistics)
+
+        self.assertEqual(result.statistics.path_length, 0)
+        self.assertEqual(result.statistics.path_cost, 0)
+
+    def test_events_preserve_order_and_repeated_positions(self) -> None:
+        events = (
+            SearchEvent(SearchEventType.DISCOVERED, (0, 0)),
+            SearchEvent(SearchEventType.EXPANDED, (0, 0)),
+            SearchEvent(SearchEventType.EXPANDED, (0, 0)),
+            SearchEvent(SearchEventType.DISCOVERED, (1, 0)),
+            SearchEvent(SearchEventType.GOAL_FOUND, (0, 1)),
+        )
+
+        result = SearchResult(True, ((0, 0), (0, 1)), events=events)
+
+        self.assertIs(result.events, events)
+        self.assertEqual(result.events, events)
+        self.assertEqual(result.events[1].position, result.events[2].position)
+        self.assertNotIn(result.events[3].position, result.path)
+
+    def test_statistics_and_events_remain_immutable(self) -> None:
+        statistics = SearchStatistics(1, 0, 0, 0)
+        event = SearchEvent(SearchEventType.GOAL_FOUND, (0, 0))
+        result = SearchResult(True, ((0, 0),), statistics, (event,))
+
+        for name, value in (("statistics", None), ("events", ())):
+            with self.subTest(name=name):
+                with self.assertRaises(FrozenInstanceError):
+                    setattr(result, name, value)
+        with self.assertRaises(FrozenInstanceError):
+            statistics.path_cost = 1
+        with self.assertRaises(FrozenInstanceError):
+            event.position = (0, 1)
+        with self.assertRaises(TypeError):
+            result.events[0] = event
+
+    def test_new_fields_participate_in_equality_without_shared_mutable_state(self) -> None:
+        statistics = SearchStatistics(1, 0, 0, 0)
+        event = SearchEvent(SearchEventType.DISCOVERED, (0, 0))
+        first = SearchResult(True, ((0, 0),), statistics, (event,))
+        same = SearchResult(True, ((0, 0),), SearchStatistics(1, 0, 0, 0), (event,))
+        different_statistics = SearchResult(
+            True, ((0, 0),), SearchStatistics(2, 0, 0, 0), (event,)
+        )
+        different_events = SearchResult(True, ((0, 0),), statistics, ())
+        independent = SearchResult(True, ((0, 0),))
+
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, different_statistics)
+        self.assertNotEqual(first, different_events)
+        self.assertEqual(independent.events, ())
+        self.assertIsNone(independent.statistics)

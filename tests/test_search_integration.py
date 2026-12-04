@@ -60,20 +60,36 @@ class RaisingSearch:
 class TestSearchInfrastructureIntegration(unittest.TestCase):
     def test_successful_weighted_search_workflow(self) -> None:
         maze, parents, expected_path = weighted_fixture()
+        before = maze.snapshot()
 
         self.assertIsNone(validate_search_endpoints(maze))
         path = reconstruct_path(parents, maze.start, maze.goal)
-        result = SearchResult(found=True, path=path)
-        cost = calculate_path_cost(maze, result.path)
+        cost = calculate_path_cost(maze, path)
         statistics = SearchStatistics(
             nodes_discovered=5,
             nodes_expanded=4,
-            path_length=len(result.path) - 1,
+            path_length=len(path) - 1,
             path_cost=cost,
+        )
+        events = (
+            SearchEvent(SearchEventType.DISCOVERED, maze.start),
+            SearchEvent(SearchEventType.EXPANDED, maze.start),
+            SearchEvent(SearchEventType.DISCOVERED, (0, 1)),
+            SearchEvent(SearchEventType.GOAL_FOUND, maze.goal),
+        )
+        result = SearchResult(
+            found=True,
+            path=path,
+            statistics=statistics,
+            events=events,
         )
 
         self.assertTrue(result.found)
         self.assertEqual(result.path, expected_path)
+        self.assertIs(result.statistics, statistics)
+        self.assertEqual(result.statistics.path_length, len(result.path) - 1)
+        self.assertEqual(result.statistics.path_cost, calculate_path_cost(maze, result.path))
+        self.assertIs(result.events, events)
         self.assertEqual(
             (
                 statistics.nodes_discovered,
@@ -83,6 +99,7 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
             ),
             (5, 4, 4, 9),
         )
+        self.assertEqual(maze.snapshot(), before)
 
     def test_unsuccessful_search_workflow(self) -> None:
         maze = Maze(3, 3)
@@ -92,16 +109,27 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
 
         self.assertIsNone(validate_search_endpoints(maze))
         path = reconstruct_path(parents, maze.start, maze.goal)
-        result = SearchResult(found=False, path=path)
         statistics = SearchStatistics(
             nodes_discovered=1,
             nodes_expanded=1,
             path_length=None,
             path_cost=None,
         )
+        events = (
+            SearchEvent(SearchEventType.DISCOVERED, maze.start),
+            SearchEvent(SearchEventType.EXPANDED, maze.start),
+        )
+        result = SearchResult(
+            found=False,
+            path=path,
+            statistics=statistics,
+            events=events,
+        )
 
         self.assertFalse(result.found)
         self.assertEqual(result.path, ())
+        self.assertIs(result.statistics, statistics)
+        self.assertIs(result.events, events)
         self.assertEqual((statistics.nodes_discovered, statistics.nodes_expanded), (1, 1))
         self.assertIsNone(statistics.path_length)
         self.assertIsNone(statistics.path_cost)
@@ -115,23 +143,41 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
             with self.subTest(dimensions=(maze.rows, maze.cols)):
                 self.assertIsNone(validate_search_endpoints(maze))
                 path = reconstruct_path({maze.start: None}, maze.start, maze.goal)
-                result = SearchResult(found=True, path=path)
-                cost = calculate_path_cost(maze, result.path)
+                cost = calculate_path_cost(maze, path)
                 statistics = SearchStatistics(1, 0, len(path) - 1, cost)
+                result = SearchResult(found=True, path=path, statistics=statistics)
 
                 self.assertEqual(path, (maze.start,))
                 self.assertTrue(result.found)
-                self.assertEqual((statistics.path_length, statistics.path_cost), (0, 0))
+                self.assertIs(result.statistics, statistics)
+                self.assertEqual(
+                    (result.statistics.path_length, result.statistics.path_cost),
+                    (0, 0),
+                )
                 self.assertEqual(cost, 0)
                 self.assertNotEqual(statistics.path_length, SearchStatistics().path_length)
 
     def test_search_interface_and_timing_work_together(self) -> None:
         maze, _, expected_path = weighted_fixture()
         snapshot = maze.snapshot()
+        success_events = (
+            SearchEvent(SearchEventType.DISCOVERED, maze.start),
+            SearchEvent(SearchEventType.GOAL_FOUND, maze.goal),
+        )
+        failure_events = (SearchEvent(SearchEventType.DISCOVERED, maze.start),)
 
         for expected in (
-            SearchResult(found=True, path=expected_path),
-            SearchResult(found=False),
+            SearchResult(
+                found=True,
+                path=expected_path,
+                statistics=SearchStatistics(5, 4, 4, 9),
+                events=success_events,
+            ),
+            SearchResult(
+                found=False,
+                statistics=SearchStatistics(1, 1),
+                events=failure_events,
+            ),
         ):
             with self.subTest(found=expected.found):
                 dummy = DummySearch(expected)
@@ -143,6 +189,8 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
                     result, elapsed = measure_search_execution(algorithm, maze)
 
                 self.assertIs(result, expected)
+                self.assertIs(result.statistics, expected.statistics)
+                self.assertIs(result.events, expected.events)
                 self.assertEqual(dummy.calls, 1)
                 self.assertIs(dummy.received_maze, maze)
                 self.assertEqual(elapsed, 0.25)
@@ -150,7 +198,6 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
 
     def test_visualization_events_use_search_coordinates(self) -> None:
         maze, _, expected_path = weighted_fixture()
-        result = SearchResult(found=True, path=expected_path)
         before = maze.snapshot()
         events = (
             SearchEvent(SearchEventType.DISCOVERED, maze.start),
@@ -159,7 +206,9 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
             SearchEvent(SearchEventType.EXPANDED, (0, 1)),
             SearchEvent(SearchEventType.GOAL_FOUND, maze.goal),
         )
+        result = SearchResult(found=True, path=expected_path, events=events)
 
+        self.assertIs(result.events, events)
         self.assertEqual(
             tuple(event.event_type for event in events),
             (
@@ -225,14 +274,14 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
 
     def test_search_helpers_preserve_maze_parent_and_model_state(self) -> None:
         maze, parents, expected_path = weighted_fixture()
-        result = SearchResult(found=True, path=expected_path)
         statistics = SearchStatistics(5, 4, 4, 9)
         event = SearchEvent(SearchEventType.GOAL_FOUND, maze.goal)
+        result = SearchResult(True, expected_path, statistics, (event,))
         grid = maze.grid
         snapshot = maze.snapshot()
         endpoints = (maze.start, maze.goal)
         original_parents = parents.copy()
-        original_result = (result.found, result.path)
+        original_result = (result.found, result.path, result.statistics, result.events)
         original_statistics = (
             statistics.nodes_discovered,
             statistics.nodes_expanded,
@@ -249,7 +298,10 @@ class TestSearchInfrastructureIntegration(unittest.TestCase):
         self.assertEqual(maze.snapshot(), snapshot)
         self.assertEqual((maze.start, maze.goal), endpoints)
         self.assertEqual(parents, original_parents)
-        self.assertEqual((result.found, result.path), original_result)
+        self.assertEqual(
+            (result.found, result.path, result.statistics, result.events),
+            original_result,
+        )
         self.assertEqual(
             (
                 statistics.nodes_discovered,
