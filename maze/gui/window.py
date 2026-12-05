@@ -1,7 +1,7 @@
 """Launch the Tkinter maze viewer with generation and search controls."""
 
 from maze.generation import generate_maze
-from maze.gui.renderer import draw_maze, draw_solution_path
+from maze.gui.renderer import SEARCH_TAG, draw_maze, draw_search_event, draw_solution_path
 from maze.maze import Maze
 from maze.search.astar import AStarSearch
 from maze.search.bfs import BreadthFirstSearch
@@ -16,6 +16,7 @@ MAX_MAZE_CELLS = 2500
 MAX_VIEWPORT_WIDTH = 800
 MAX_VIEWPORT_HEIGHT = 600
 CELL_SIZE = 32
+ANIMATION_DELAY_MS = 20
 ALGORITHMS = {
     "BFS": BreadthFirstSearch,
     "DFS": DepthFirstSearch,
@@ -134,6 +135,15 @@ def launch_window() -> None:
     result_label.grid(row=6, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
     current_maze: Maze | None = None
+    playback_session = 0
+    pending_callback: str | None = None
+
+    def cancel_playback() -> None:
+        nonlocal playback_session, pending_callback
+        playback_session += 1
+        if pending_callback is not None:
+            root.after_cancel(pending_callback)
+            pending_callback = None
 
     def regenerate() -> None:
         nonlocal current_maze
@@ -174,6 +184,7 @@ def launch_window() -> None:
             error_label.configure(text=_validation_message(error))
             return
 
+        cancel_playback()
         draw_maze(canvas, maze, cell_size=CELL_SIZE)
         canvas.configure(
             width=min(maze.cols * CELL_SIZE, MAX_VIEWPORT_WIDTH),
@@ -186,7 +197,9 @@ def launch_window() -> None:
         error_label.configure(text="")
 
     def run_search() -> None:
-        if current_maze is None:
+        nonlocal playback_session, pending_callback
+        maze = current_maze
+        if maze is None:
             error_label.configure(text="Generate a maze before running a search.")
             return
         name = algorithm_box.get()
@@ -195,13 +208,39 @@ def launch_window() -> None:
             error_label.configure(text="Select a valid algorithm.")
             return
 
-        result, elapsed = measure_search_execution(algorithm_type(), current_maze)
-        draw_solution_path(
-            canvas, current_maze, result.path if result.found else (),
-            cell_size=CELL_SIZE,
-        )
-        result_label.configure(text=_format_search_result(name, result, elapsed))
+        cancel_playback()
+        canvas.delete(SEARCH_TAG)
+        draw_solution_path(canvas, maze, (), cell_size=CELL_SIZE)
+        result, elapsed = measure_search_execution(algorithm_type(), maze)
+        result_label.configure(text=f"Algorithm: {name}\nStatus: Animating exploration...")
         error_label.configure(text="")
+
+        session = playback_session
+        events = result.events
+        event_index = 0
+
+        def play_next_event() -> None:
+            nonlocal event_index, pending_callback, playback_session
+            if session != playback_session:
+                return
+            pending_callback = None
+            if event_index == len(events):
+                canvas.delete(SEARCH_TAG)
+                if result.found:
+                    draw_solution_path(canvas, maze, result.path, cell_size=CELL_SIZE)
+                result_label.configure(text=_format_search_result(name, result, elapsed))
+                playback_session += 1
+                return
+
+            draw_search_event(canvas, maze, events[event_index], cell_size=CELL_SIZE)
+            event_index += 1
+            pending_callback = root.after(ANIMATION_DELAY_MS, play_next_event)
+
+        pending_callback = root.after(ANIMATION_DELAY_MS, play_next_event)
+
+    def close_window() -> None:
+        cancel_playback()
+        root.destroy()
 
     tk.Button(controls, text="Generate New Maze", command=regenerate).grid(
         row=3, column=0, columnspan=4, pady=(8, 0)
@@ -209,5 +248,6 @@ def launch_window() -> None:
     tk.Button(controls, text="Run Search", command=run_search).grid(
         row=5, column=2, columnspan=2, pady=(8, 0)
     )
+    root.protocol("WM_DELETE_WINDOW", close_window)
     regenerate()
     root.mainloop()

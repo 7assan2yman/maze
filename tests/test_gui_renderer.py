@@ -7,18 +7,24 @@ from unittest.mock import patch
 from maze.generation import generate_maze
 from maze.gui import renderer
 from maze.gui.renderer import (
+    DISCOVERED_COLOR,
+    EXPANDED_COLOR,
     GOAL_COLOR,
+    GOAL_FOUND_COLOR,
     GRID_COLOR,
     NORMAL_COLOR,
     PATH_COLOR,
     PATH_TAG,
+    SEARCH_TAG,
     START_COLOR,
     WALL_COLOR,
     WEIGHTED_COLOR,
     draw_maze,
+    draw_search_event,
     draw_solution_path,
 )
 from maze.maze import Maze
+from maze.search.events import SearchEvent, SearchEventType
 
 
 class FakeCanvas:
@@ -39,14 +45,27 @@ class FakeCanvas:
             self.texts.clear()
         else:
             self.rectangles[:] = [
-                item for item in self.rectangles if item[1].get("tags") != tag
+                item for item in self.rectangles if not self._has_tag(item, tag)
             ]
+
+    @staticmethod
+    def _has_tag(
+        item: tuple[tuple[int, int, int, int], dict[str, object]], tag: str,
+    ) -> bool:
+        tags = item[1].get("tags", ())
+        return tag in (tags if isinstance(tags, tuple) else (tags,))
 
     @property
     def path_rectangles(
         self,
     ) -> list[tuple[tuple[int, int, int, int], dict[str, object]]]:
-        return [item for item in self.rectangles if item[1].get("tags") == PATH_TAG]
+        return [item for item in self.rectangles if self._has_tag(item, PATH_TAG)]
+
+    @property
+    def exploration_rectangles(
+        self,
+    ) -> list[tuple[tuple[int, int, int, int], dict[str, object]]]:
+        return [item for item in self.rectangles if self._has_tag(item, SEARCH_TAG)]
 
     def configure(self, **options: object) -> None:
         self.calls.append("configure")
@@ -493,6 +512,114 @@ class TestDrawSolutionPath(unittest.TestCase):
                 with self.assertRaises(error):
                     draw_solution_path(canvas, maze, (), cell_size=size)
                 self.assertEqual(canvas.calls, [])
+
+
+class TestDrawSearchEvent(unittest.TestCase):
+    def test_discovered_expanded_and_goal_outlines_preserve_maze_and_path(self) -> None:
+        maze = Maze(2, 3)
+        maze.set_cost((0, 1), 12)
+        maze.set_cost(maze.goal, 7)
+        maze.set_wall((1, 1))
+        path = ((0, 0), (0, 1), (0, 2), (1, 2))
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze, cell_size=20)
+        draw_solution_path(canvas, maze, path, cell_size=20)
+        base_rectangles = list(canvas.rectangles[:maze.rows * maze.cols])
+        path_rectangles = list(canvas.path_rectangles)
+        labels = list(canvas.texts)
+        configurations = list(canvas.configurations)
+        before = (maze.snapshot(), maze.to_json())
+
+        discovered = SearchEvent(SearchEventType.DISCOVERED, (0, 1))
+        expanded = SearchEvent(SearchEventType.EXPANDED, (0, 1))
+        goal = SearchEvent(SearchEventType.GOAL_FOUND, maze.goal)
+        self.assertIsNone(draw_search_event(canvas, maze, discovered, cell_size=20))
+        self.assertEqual(
+            canvas.exploration_rectangles,
+            [((23, 3, 37, 17), {
+                "fill": "", "outline": DISCOVERED_COLOR, "width": 2,
+                "tags": (SEARCH_TAG, "search-cell-0-1"),
+            })],
+        )
+
+        draw_search_event(canvas, maze, expanded, cell_size=20)
+        self.assertEqual(len(canvas.exploration_rectangles), 1)
+        self.assertEqual(canvas.exploration_rectangles[0][1]["outline"], EXPANDED_COLOR)
+        draw_search_event(canvas, maze, goal, cell_size=20)
+        draw_search_event(canvas, maze, goal, cell_size=20)
+        self.assertEqual(len(canvas.exploration_rectangles), 2)
+        self.assertEqual(
+            canvas.exploration_rectangles[-1],
+            ((43, 23, 57, 37), {
+                "fill": "", "outline": GOAL_FOUND_COLOR, "width": 2,
+                "tags": (SEARCH_TAG, "search-cell-1-2"),
+            }),
+        )
+        self.assertEqual(canvas.rectangles[:maze.rows * maze.cols], base_rectangles)
+        self.assertEqual(canvas.path_rectangles, path_rectangles)
+        self.assertEqual(canvas.texts, labels)
+        self.assertIn(((30, 10), {"text": "12", "fill": renderer.TEXT_COLOR}), labels)
+        self.assertIn(((10, 10), {"text": "S", "fill": renderer.ENDPOINT_TEXT_COLOR}), labels)
+        self.assertIn(
+            ((50, 30), {"text": "G\n7", "fill": renderer.ENDPOINT_TEXT_COLOR}),
+            labels,
+        )
+        self.assertEqual(canvas.configurations, configurations)
+        self.assertEqual(configurations[-1]["scrollregion"], (0, 0, 60, 40))
+        self.assertEqual((maze.snapshot(), maze.to_json()), before)
+
+        canvas.delete(SEARCH_TAG)
+        self.assertEqual(canvas.exploration_rectangles, [])
+        self.assertEqual(canvas.path_rectangles, path_rectangles)
+        self.assertEqual(canvas.rectangles[:maze.rows * maze.cols], base_rectangles)
+
+    def test_repeated_start_event_replaces_its_indicator(self) -> None:
+        maze = Maze(1, 1)
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze)
+        discovered = SearchEvent(SearchEventType.DISCOVERED, (0, 0))
+        expanded = SearchEvent(SearchEventType.EXPANDED, (0, 0))
+
+        draw_search_event(canvas, maze, discovered)
+        draw_search_event(canvas, maze, discovered)
+        self.assertEqual(len(canvas.exploration_rectangles), 1)
+        draw_search_event(canvas, maze, expanded)
+        self.assertEqual(len(canvas.exploration_rectangles), 1)
+        self.assertEqual(canvas.exploration_rectangles[0][1]["outline"], EXPANDED_COLOR)
+        self.assertEqual(canvas.texts[0][1]["text"], "S/G")
+
+    def test_invalid_events_do_not_change_existing_items(self) -> None:
+        maze = Maze(2, 3)
+        maze.set_wall((1, 1))
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze)
+        draw_search_event(
+            canvas, maze, SearchEvent(SearchEventType.DISCOVERED, maze.start)
+        )
+        before = (
+            list(canvas.calls), list(canvas.deletions), list(canvas.rectangles),
+            list(canvas.texts), list(canvas.configurations),
+        )
+        cases = (
+            (None, SearchEvent(SearchEventType.DISCOVERED, (0, 0)), 32, TypeError),
+            (maze, object(), 32, TypeError),
+            (maze, SearchEvent(SearchEventType.DISCOVERED, (0, 3)), 32, ValueError),
+            (maze, SearchEvent(SearchEventType.EXPANDED, (1, 1)), 32, ValueError),
+            (maze, SearchEvent(SearchEventType.GOAL_FOUND, (0, 0)), 32, ValueError),
+            (maze, SearchEvent(SearchEventType.DISCOVERED, (0, 0)), 0, ValueError),
+            (maze, SearchEvent(SearchEventType.DISCOVERED, (0, 0)), True, TypeError),
+        )
+        for candidate_maze, event, cell_size, error in cases:
+            with self.subTest(event=event, cell_size=cell_size):
+                with self.assertRaises(error):
+                    draw_search_event(canvas, candidate_maze, event, cell_size=cell_size)
+                self.assertEqual(
+                    (
+                        canvas.calls, canvas.deletions, canvas.rectangles,
+                        canvas.texts, canvas.configurations,
+                    ),
+                    before,
+                )
 
 
 if __name__ == "__main__":
