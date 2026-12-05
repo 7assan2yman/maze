@@ -11,6 +11,8 @@ import maze.gui.window as window
 from maze.generation import generate_maze
 from maze.gui.renderer import draw_maze
 from maze.maze import Maze
+from maze.search.result import SearchResult
+from maze.search.statistics import SearchStatistics
 
 
 DEFAULT_VALUES = {
@@ -62,6 +64,20 @@ class FakeButton(FakeWidget):
         self.command()
 
 
+class FakeCombobox(FakeWidget):
+    def __init__(self, parent: object, *, values: tuple[str, ...], state: str) -> None:
+        super().__init__(parent)
+        self.values = values
+        self.state = state
+        self.value = ""
+
+    def set(self, value: str) -> None:
+        self.value = value
+
+    def get(self) -> str:
+        return self.value
+
+
 class TestLaunchWindow(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Mock()
@@ -73,6 +89,8 @@ class TestLaunchWindow(unittest.TestCase):
         self.entries: dict[str, FakeEntry] = {}
         self.labels: list[FakeLabel] = []
         self.buttons: list[FakeButton] = []
+        self.empty_labels: list[FakeLabel] = []
+        self.comboboxes: list[FakeCombobox] = []
 
         self.tk = ModuleType("tkinter")
         self.tk.Tk = Mock(return_value=self.root)
@@ -84,13 +102,20 @@ class TestLaunchWindow(unittest.TestCase):
         self.tk.Scrollbar = Mock(
             side_effect=(self.vertical_scrollbar, self.horizontal_scrollbar)
         )
-        tkinter_patch = patch.dict(sys.modules, {"tkinter": self.tk})
+        self.ttk = ModuleType("tkinter.ttk")
+        self.ttk.Combobox = Mock(side_effect=self._make_combobox)
+        self.tk.ttk = self.ttk
+        tkinter_patch = patch.dict(
+            sys.modules, {"tkinter": self.tk, "tkinter.ttk": self.ttk}
+        )
         tkinter_patch.start()
         self.addCleanup(tkinter_patch.stop)
 
     def _make_label(self, parent: object, **options: object) -> FakeLabel:
         label = FakeLabel(parent, text=options["text"])
         self.labels.append(label)
+        if label.text == "":
+            self.empty_labels.append(label)
         return label
 
     def _make_entry(self, parent: object, **options: object) -> FakeEntry:
@@ -103,13 +128,32 @@ class TestLaunchWindow(unittest.TestCase):
         self.buttons.append(button)
         return button
 
+    def _make_combobox(self, parent: object, **options: object) -> FakeCombobox:
+        combobox = FakeCombobox(
+            parent, values=options["values"], state=options["state"]
+        )
+        self.comboboxes.append(combobox)
+        return combobox
+
     @property
     def button(self) -> FakeButton:
-        return self.buttons[0]
+        return next(button for button in self.buttons if button.text == "Generate New Maze")
+
+    @property
+    def run_button(self) -> FakeButton:
+        return next(button for button in self.buttons if button.text == "Run Search")
+
+    @property
+    def algorithm_box(self) -> FakeCombobox:
+        return self.comboboxes[0]
 
     @property
     def error_text(self) -> str:
-        return self.labels[-1].text
+        return self.empty_labels[0].text
+
+    @property
+    def result_text(self) -> str:
+        return self.empty_labels[1].text
 
     def test_initial_controls_generate_and_draw_one_maze(self) -> None:
         maze = Maze(2, 3)
@@ -131,13 +175,22 @@ class TestLaunchWindow(unittest.TestCase):
             DEFAULT_VALUES,
         )
         self.assertEqual(
-            [label.text for label in self.labels[:-1]],
+            [label.text for label in self.labels[:6]],
             [f"{name}:" for name in DEFAULT_VALUES],
         )
         self.assertEqual(self.error_text, "")
-        self.assertEqual(len(self.buttons), 1)
+        self.assertEqual(self.result_text, "")
+        self.assertEqual(len(self.buttons), 2)
         self.assertEqual(self.button.text, "Generate New Maze")
         self.assertIs(self.button.parent, self.controls)
+        self.assertEqual(self.run_button.text, "Run Search")
+        self.ttk.Combobox.assert_called_once_with(
+            self.controls,
+            values=("BFS", "DFS", "UCS", "Greedy Best-First", "A*"),
+            state="readonly",
+            width=18,
+        )
+        self.assertEqual(self.algorithm_box.get(), "BFS")
         generate.assert_called_once_with(
             15, 20, wall_probability=0.3, weighted_probability=0.25,
             max_cost=9, seed=None,
@@ -527,10 +580,231 @@ class TestLaunchWindow(unittest.TestCase):
         self.tk.Canvas.assert_called_once_with(self.canvas_frame)
         self.assertEqual(self.tk.Scrollbar.call_count, 2)
 
+    def test_selection_waits_for_run_and_rejects_injected_unknown_name(self) -> None:
+        maze = Maze(1, 1)
+        result = SearchResult(
+            found=True,
+            path=(maze.start,),
+            statistics=SearchStatistics(1, 0, 0, 0),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze") as draw,
+            patch.object(
+                window, "measure_search_execution", return_value=(result, 0.0)
+            ) as measure,
+        ):
+            window.launch_window()
+            self.algorithm_box.set("A*")
+            self.assertEqual(self.result_text, "")
+            measure.assert_not_called()
+
+            before_canvas = list(self.canvas.mock_calls)
+            self.algorithm_box.set("Unknown")
+            self.run_button.invoke()
+            measure.assert_not_called()
+            self.assertEqual(self.error_text, "Select a valid algorithm.")
+            self.assertEqual(self.result_text, "")
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+
+            self.algorithm_box.set("BFS")
+            self.run_button.invoke()
+            self.assertEqual(self.error_text, "")
+            self.assertIn("Algorithm: BFS", self.result_text)
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+            self.algorithm_box.set("A*")
+            self.assertIn("Algorithm: BFS", self.result_text)
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+        measure.assert_called_once()
+
+    def test_each_algorithm_is_instantiated_and_receives_the_current_maze(self) -> None:
+        maze = Maze(1, 3)
+        result = SearchResult(
+            found=True,
+            path=((0, 0), (0, 1), (0, 2)),
+            statistics=SearchStatistics(95, 72, 2, 64),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze") as draw,
+            patch.object(
+                window, "measure_search_execution", return_value=(result, 0.000431)
+            ) as measure,
+        ):
+            window.launch_window()
+            before_canvas = list(self.canvas.mock_calls)
+            for name, algorithm_type in window.ALGORITHMS.items():
+                with self.subTest(algorithm=name):
+                    self.algorithm_box.set(name)
+                    self.run_button.invoke()
+                    algorithm, received_maze = measure.call_args.args
+                    self.assertIsInstance(algorithm, algorithm_type)
+                    self.assertIs(received_maze, maze)
+                    self.assertEqual(
+                        self.result_text,
+                        "\n".join((
+                            f"Algorithm: {name}",
+                            "Status: Path found",
+                            "Path length: 2 moves",
+                            "Path cost: 64",
+                            "Nodes discovered: 95",
+                            "Nodes expanded: 72",
+                            "Execution time: 0.000431 s",
+                        )),
+                    )
+                    self.assertEqual(self.canvas.mock_calls, before_canvas)
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+        self.assertEqual(measure.call_count, 5)
+        self.tk.Tk.assert_called_once_with()
+        self.tk.Canvas.assert_called_once_with(self.canvas_frame)
+        self.root.mainloop.assert_called_once_with()
+
+    def test_real_algorithms_share_one_weighted_maze_without_redrawing(self) -> None:
+        maze = Maze(2, 3)
+        maze.set_endpoints((0, 0), (0, 2))
+        maze.set_cost((0, 1), 9)
+        before_json = maze.to_json()
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze", wraps=draw_maze) as draw,
+            patch.object(
+                window, "measure_search_execution",
+                wraps=window.measure_search_execution,
+            ) as measure,
+        ):
+            window.launch_window()
+            before_canvas = list(self.canvas.mock_calls)
+            for name in window.ALGORITHMS:
+                with self.subTest(algorithm=name):
+                    self.algorithm_box.set(name)
+                    self.run_button.invoke()
+                    self.assertIs(measure.call_args.args[1], maze)
+                    self.assertTrue(self.result_text.startswith(f"Algorithm: {name}\n"))
+                    self.assertIn("Status: Path found", self.result_text)
+                    self.assertRegex(self.result_text, r"Execution time: \d+\.\d{6} s")
+                    self.assertEqual(self.canvas.mock_calls, before_canvas)
+                    self.assertEqual(maze.to_json(), before_json)
+                    if name in ("BFS", "Greedy Best-First"):
+                        self.assertIn("Path length: 2 moves", self.result_text)
+                        self.assertIn("Path cost: 10", self.result_text)
+                    if name in ("UCS", "A*"):
+                        self.assertIn("Path cost: 4", self.result_text)
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+        self.assertEqual(measure.call_count, 5)
+        self.assertEqual(self.result_text.splitlines()[0], "Algorithm: A*")
+
+    def test_result_formatting_covers_failure_zero_moves_and_missing_statistics(self) -> None:
+        failed = SearchResult(found=False, statistics=SearchStatistics(5, 4))
+        self.assertEqual(
+            window._format_search_result("BFS", failed, 0.2),
+            "\n".join((
+                "Algorithm: BFS",
+                "Status: No path found",
+                "Path length: N/A",
+                "Path cost: N/A",
+                "Nodes discovered: 5",
+                "Nodes expanded: 4",
+                "Execution time: 0.200000 s",
+            )),
+        )
+        zero = SearchResult(
+            found=True,
+            path=((0, 0),),
+            statistics=SearchStatistics(1, 0, 0, 0),
+        )
+        self.assertIn("Status: Path found", window._format_search_result("A*", zero, 0))
+        self.assertIn("Path length: 0 moves", window._format_search_result("A*", zero, 0))
+        self.assertIn("Path cost: 0", window._format_search_result("A*", zero, 0))
+        missing = SearchResult(found=False)
+        self.assertIn(
+            "Nodes discovered: N/A",
+            window._format_search_result("DFS", missing, 0),
+        )
+
+    def test_unreachable_and_shared_endpoints_display_actual_search_results(self) -> None:
+        unreachable = Maze(3, 3)
+        unreachable.set_wall((0, 1))
+        unreachable.set_wall((1, 0))
+        shared = Maze(1, 1)
+        with (
+            patch.object(window, "generate_maze", side_effect=(unreachable, shared)),
+            patch.object(window, "draw_maze"),
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            self.assertIn("Status: No path found", self.result_text)
+            self.assertIn("Path length: N/A", self.result_text)
+            self.assertIn("Path cost: N/A", self.result_text)
+            self.assertIn("Nodes discovered: 1", self.result_text)
+            self.assertIn("Nodes expanded: 1", self.result_text)
+
+            self.entries["Rows"].value = "1"
+            self.entries["Columns"].value = "1"
+            self.button.invoke()
+            self.assertEqual(self.result_text, "")
+            self.run_button.invoke()
+            self.assertIn("Status: Path found", self.result_text)
+            self.assertIn("Path length: 0 moves", self.result_text)
+            self.assertIn("Path cost: 0", self.result_text)
+
+    def test_regeneration_updates_search_maze_only_after_success(self) -> None:
+        first = Maze(2, 3)
+        second = Maze(1, 1)
+        first_json = first.to_json()
+        second_json = second.to_json()
+        with (
+            patch.object(window, "generate_maze", side_effect=(first, second)) as generate,
+            patch.object(window, "draw_maze") as draw,
+            patch.object(
+                window, "measure_search_execution",
+                wraps=window.measure_search_execution,
+            ) as measure,
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            first_result = self.result_text
+            self.assertIn("Algorithm: BFS", first_result)
+            self.assertIs(measure.call_args.args[1], first)
+
+            before_canvas = list(self.canvas.mock_calls)
+            self.algorithm_box.set("A*")
+            self.entries["Rows"].value = "51"
+            self.entries["Columns"].value = "50"
+            self.button.invoke()
+            self.assertEqual(self.result_text, first_result)
+            self.assertEqual(self.algorithm_box.get(), "A*")
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+            self.assertEqual(generate.call_count, 1)
+            self.run_button.invoke()
+            self.assertIs(measure.call_args.args[1], first)
+
+            self.entries["Rows"].value = "1"
+            self.entries["Columns"].value = "1"
+            self.button.invoke()
+            self.assertEqual(self.result_text, "")
+            self.assertEqual(self.algorithm_box.get(), "A*")
+            self.assertEqual(generate.call_count, 2)
+            self.run_button.invoke()
+            self.assertIs(measure.call_args.args[1], second)
+            self.assertIn("Algorithm: A*", self.result_text)
+            self.assertIn("Path length: 0 moves", self.result_text)
+
+        self.assertEqual(draw.call_count, 2)
+        self.assertEqual(first.to_json(), first_json)
+        self.assertEqual(second.to_json(), second_json)
+        self.tk.Tk.assert_called_once_with()
+        self.tk.Canvas.assert_called_once_with(self.canvas_frame)
+
     def test_imports_do_not_initialize_tkinter_or_generate_a_maze(self) -> None:
         try:
             with (
-                patch.dict(sys.modules, {"tkinter": None}),
+                patch.dict(sys.modules, {"tkinter": None, "tkinter.ttk": None}),
                 patch("maze.generation.generate_maze") as generate,
                 patch("maze.gui.renderer.draw_maze") as draw,
             ):

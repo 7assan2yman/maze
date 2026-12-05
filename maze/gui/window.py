@@ -1,13 +1,28 @@
-"""Launch the Tkinter maze viewer with regeneration controls."""
+"""Launch the Tkinter maze viewer with generation and search controls."""
 
 from maze.generation import generate_maze
 from maze.gui.renderer import draw_maze
+from maze.maze import Maze
+from maze.search.astar import AStarSearch
+from maze.search.bfs import BreadthFirstSearch
+from maze.search.dfs import DepthFirstSearch
+from maze.search.greedy import GreedyBestFirstSearch
+from maze.search.result import SearchResult
+from maze.search.timing import measure_search_execution
+from maze.search.ucs import UniformCostSearch
 
 
 MAX_MAZE_CELLS = 2500
 MAX_VIEWPORT_WIDTH = 800
 MAX_VIEWPORT_HEIGHT = 600
 CELL_SIZE = 32
+ALGORITHMS = {
+    "BFS": BreadthFirstSearch,
+    "DFS": DepthFirstSearch,
+    "UCS": UniformCostSearch,
+    "Greedy Best-First": GreedyBestFirstSearch,
+    "A*": AStarSearch,
+}
 
 
 def _parse_integer(value: str, error_message: str) -> int:
@@ -41,9 +56,25 @@ def _validation_message(error: TypeError | ValueError) -> str:
     return f"{message.rstrip('.')}."
 
 
+def _format_search_result(name: str, result: SearchResult, elapsed: float) -> str:
+    statistics = result.statistics
+    path_length = statistics.path_length if statistics is not None else None
+    path_cost = statistics.path_cost if statistics is not None else None
+    return "\n".join((
+        f"Algorithm: {name}",
+        f"Status: {'Path found' if result.found else 'No path found'}",
+        f"Path length: {path_length} moves" if path_length is not None else "Path length: N/A",
+        f"Path cost: {path_cost}" if path_cost is not None else "Path cost: N/A",
+        f"Nodes discovered: {statistics.nodes_discovered if statistics else 'N/A'}",
+        f"Nodes expanded: {statistics.nodes_expanded if statistics else 'N/A'}",
+        f"Execution time: {elapsed:.6f} s",
+    ))
+
+
 def launch_window() -> None:
-    """Create a maze window and let users generate new layouts."""
+    """Create a maze window for generation and search."""
     import tkinter as tk
+    from tkinter import ttk
 
     root = tk.Tk()
     root.title("Maze Pathfinding")
@@ -91,7 +122,21 @@ def launch_window() -> None:
     error_label = tk.Label(controls, text="", fg="#b91c1c")
     error_label.grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
+    tk.Label(controls, text="Algorithm:").grid(
+        row=5, column=0, sticky="e", padx=(0, 4), pady=(8, 0)
+    )
+    algorithm_box = ttk.Combobox(
+        controls, values=tuple(ALGORITHMS), state="readonly", width=18
+    )
+    algorithm_box.set("BFS")
+    algorithm_box.grid(row=5, column=1, sticky="w", pady=(8, 0))
+    result_label = tk.Label(controls, text="", justify="left", anchor="w")
+    result_label.grid(row=6, column=0, columnspan=4, sticky="w", pady=(8, 0))
+
+    current_maze: Maze | None = None
+
     def regenerate() -> None:
+        nonlocal current_maze
         try:
             rows = _parse_integer(
                 entries["Rows"].get(), "Rows must be a positive integer."
@@ -136,10 +181,29 @@ def launch_window() -> None:
         )
         canvas.xview_moveto(0)
         canvas.yview_moveto(0)
+        current_maze = maze
+        result_label.configure(text="")
+        error_label.configure(text="")
+
+    def run_search() -> None:
+        if current_maze is None:
+            error_label.configure(text="Generate a maze before running a search.")
+            return
+        name = algorithm_box.get()
+        algorithm_type = ALGORITHMS.get(name)
+        if algorithm_type is None:
+            error_label.configure(text="Select a valid algorithm.")
+            return
+
+        result, elapsed = measure_search_execution(algorithm_type(), current_maze)
+        result_label.configure(text=_format_search_result(name, result, elapsed))
         error_label.configure(text="")
 
     tk.Button(controls, text="Generate New Maze", command=regenerate).grid(
         row=3, column=0, columnspan=4, pady=(8, 0)
+    )
+    tk.Button(controls, text="Run Search", command=run_search).grid(
+        row=5, column=2, columnspan=2, pady=(8, 0)
     )
     regenerate()
     root.mainloop()
