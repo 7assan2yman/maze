@@ -1,15 +1,12 @@
-import io
 import unittest
-from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from maze.app import main
 
 
 class TestApp(unittest.TestCase):
-    def test_main_prints_initialization_message(self) -> None:
-        output = io.StringIO()
+    def test_main_launches_window_once(self) -> None:
+        with patch("maze.gui.window.launch_window") as launch_window:
+            self.assertIsNone(main())
 
-        with redirect_stdout(output):
-            main()
-
-        self.assertEqual(output.getvalue(), "Maze AI project initialized.\n")
+        launch_window.assert_called_once_with()

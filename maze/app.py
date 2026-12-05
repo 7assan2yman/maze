@@ -1,2 +1,4 @@
 def main() -> None:
-    print("Maze AI project initialized.")
+    from maze.gui.window import launch_window
+
+    launch_window()
