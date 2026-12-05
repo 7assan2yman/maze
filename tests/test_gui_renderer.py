@@ -10,10 +10,13 @@ from maze.gui.renderer import (
     GOAL_COLOR,
     GRID_COLOR,
     NORMAL_COLOR,
+    PATH_COLOR,
+    PATH_TAG,
     START_COLOR,
     WALL_COLOR,
     WEIGHTED_COLOR,
     draw_maze,
+    draw_solution_path,
 )
 from maze.maze import Maze
 
@@ -34,6 +37,16 @@ class FakeCanvas:
         if tag == "all":
             self.rectangles.clear()
             self.texts.clear()
+        else:
+            self.rectangles[:] = [
+                item for item in self.rectangles if item[1].get("tags") != tag
+            ]
+
+    @property
+    def path_rectangles(
+        self,
+    ) -> list[tuple[tuple[int, int, int, int], dict[str, object]]]:
+        return [item for item in self.rectangles if item[1].get("tags") == PATH_TAG]
 
     def configure(self, **options: object) -> None:
         self.calls.append("configure")
@@ -323,6 +336,163 @@ class TestDrawMaze(unittest.TestCase):
         canvas = FakeCanvas()
         draw_maze(canvas, Maze(1, 1))
         self.assert_cell(canvas, (0, 0), fill=START_COLOR, label="S/G")
+
+
+class TestDrawSolutionPath(unittest.TestCase):
+    def test_rectangular_path_preserves_cells_labels_scroll_region_and_maze(self) -> None:
+        maze = Maze(4, 5)
+        maze.set_endpoints((1, 2), (3, 0))
+        maze.set_cost(maze.start, 5)
+        maze.set_cost((1, 1), 12)
+        maze.set_cost(maze.goal, 7)
+        maze.set_wall((0, 4))
+        path = ((1, 2), (1, 1), (2, 1), (3, 1), (3, 0))
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze, cell_size=20)
+        base_rectangles = list(canvas.rectangles)
+        base_texts = list(canvas.texts)
+        configurations = list(canvas.configurations)
+        before = (maze.snapshot(), maze.to_json())
+
+        self.assertIsNone(draw_solution_path(canvas, maze, path, cell_size=20))
+
+        self.assertEqual(
+            [bounds for bounds, _ in canvas.path_rectangles],
+            [
+                (43, 23, 57, 37), (23, 23, 37, 37), (23, 43, 37, 57),
+                (23, 63, 37, 77), (3, 63, 17, 77),
+            ],
+        )
+        self.assertTrue(
+            all(
+                options == {
+                    "fill": "", "outline": PATH_COLOR, "width": 2,
+                    "tags": PATH_TAG,
+                }
+                for _, options in canvas.path_rectangles
+            )
+        )
+        self.assertEqual(canvas.rectangles[:maze.rows * maze.cols], base_rectangles)
+        self.assertEqual(canvas.texts, base_texts)
+        self.assertIn(
+            ((50, 30), {"text": "S\n5", "fill": renderer.ENDPOINT_TEXT_COLOR}),
+            canvas.texts,
+        )
+        self.assertIn(
+            ((10, 70), {"text": "G\n7", "fill": renderer.ENDPOINT_TEXT_COLOR}),
+            canvas.texts,
+        )
+        self.assertIn(((30, 30), {"text": "12", "fill": renderer.TEXT_COLOR}), canvas.texts)
+        self.assertEqual(canvas.configurations, configurations)
+        self.assertEqual(configurations[-1]["scrollregion"], (0, 0, 100, 80))
+        self.assertEqual(canvas.deletions, ["all", PATH_TAG])
+        self.assertEqual((maze.snapshot(), maze.to_json()), before)
+
+    def test_replacement_and_empty_path_keep_base_drawing(self) -> None:
+        maze = Maze(2, 3)
+        maze.set_endpoints((0, 0), (0, 2))
+        maze.set_cost((0, 1), 9)
+        first = ((0, 0), (0, 1), (0, 2))
+        second = ((0, 0), (1, 0), (1, 1), (1, 2), (0, 2))
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze)
+        base_rectangles = list(canvas.rectangles)
+        base_texts = list(canvas.texts)
+
+        draw_solution_path(canvas, maze, first)
+        self.assertEqual(len(canvas.path_rectangles), 3)
+        draw_solution_path(canvas, maze, second)
+        self.assertEqual(len(canvas.path_rectangles), 5)
+        self.assertEqual(
+            [bounds for bounds, _ in canvas.path_rectangles],
+            [
+                (3, 3, 29, 29), (3, 35, 29, 61), (35, 35, 61, 61),
+                (67, 35, 93, 61), (67, 3, 93, 29),
+            ],
+        )
+        self.assertEqual(canvas.rectangles[:6], base_rectangles)
+        self.assertEqual(canvas.texts, base_texts)
+        self.assertIn(((48, 16), {"text": "9", "fill": renderer.TEXT_COLOR}), canvas.texts)
+        self.assertEqual(canvas.deletions, ["all", PATH_TAG, PATH_TAG])
+
+        draw_solution_path(canvas, maze, ())
+        self.assertEqual(canvas.path_rectangles, [])
+        self.assertEqual(canvas.rectangles, base_rectangles)
+        self.assertEqual(canvas.texts, base_texts)
+        self.assertEqual(canvas.deletions, ["all", PATH_TAG, PATH_TAG, PATH_TAG])
+
+    def test_redrawing_maze_clears_previous_path_overlay(self) -> None:
+        canvas = FakeCanvas()
+        maze = Maze(1, 2)
+        draw_maze(canvas, maze)
+        draw_solution_path(canvas, maze, (maze.start, maze.goal))
+        self.assertEqual(len(canvas.path_rectangles), 2)
+
+        draw_maze(canvas, Maze(1, 1))
+
+        self.assertEqual(canvas.path_rectangles, [])
+        self.assertEqual(len(canvas.rectangles), 1)
+        self.assertEqual(canvas.texts[0][1]["text"], "S/G")
+        self.assertEqual(canvas.deletions, ["all", PATH_TAG, "all"])
+
+    def test_single_cell_path_keeps_shared_endpoint_label(self) -> None:
+        maze = Maze(1, 1)
+        maze.set_cost((0, 0), 11)
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze, cell_size=7)
+
+        draw_solution_path(canvas, maze, ((0, 0),), cell_size=7)
+
+        self.assertEqual(len(canvas.path_rectangles), 1)
+        self.assertEqual(canvas.path_rectangles[0][0], (1, 1, 6, 6))
+        self.assertEqual(canvas.texts[0][1]["text"], "S/G\n11")
+
+    def test_invalid_paths_leave_existing_overlay_unchanged(self) -> None:
+        maze = Maze(3, 3)
+        maze.set_wall((1, 1))
+        canvas = FakeCanvas()
+        draw_maze(canvas, maze)
+        draw_solution_path(canvas, maze, ((0, 0), (0, 1), (0, 2), (1, 2), (2, 2)))
+        previous = (
+            list(canvas.calls), list(canvas.deletions), list(canvas.rectangles),
+            list(canvas.texts), list(canvas.configurations),
+        )
+        cases = (
+            ([(0, 0)], TypeError),
+            (([0, 0],), TypeError),
+            (((True, 0),), TypeError),
+            (((0, 0), (0, 3), (2, 2)), ValueError),
+            (((0, 0), (1, 1), (2, 2)), ValueError),
+            (((0, 0), (0, 2), (1, 2), (2, 2)), ValueError),
+            (((0, 1), (0, 2), (1, 2), (2, 2)), ValueError),
+            (((0, 0), (0, 1), (0, 2)), ValueError),
+        )
+        for path, error in cases:
+            with self.subTest(path=path):
+                with self.assertRaises(error):
+                    draw_solution_path(canvas, maze, path)
+                self.assertEqual(
+                    (
+                        canvas.calls, canvas.deletions, canvas.rectangles,
+                        canvas.texts, canvas.configurations,
+                    ),
+                    previous,
+                )
+
+    def test_invalid_maze_and_cell_size_do_not_touch_canvas(self) -> None:
+        canvas = FakeCanvas()
+        for maze, size, error in (
+            (None, 32, TypeError),
+            (Maze(1, 1), 0, ValueError),
+            (Maze(1, 1), -1, ValueError),
+            (Maze(1, 1), 1.5, TypeError),
+            (Maze(1, 1), "32", TypeError),
+            (Maze(1, 1), True, TypeError),
+        ):
+            with self.subTest(maze=maze, cell_size=size):
+                with self.assertRaises(error):
+                    draw_solution_path(canvas, maze, (), cell_size=size)
+                self.assertEqual(canvas.calls, [])
 
 
 if __name__ == "__main__":

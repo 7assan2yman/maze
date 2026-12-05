@@ -1,10 +1,12 @@
-"""Draw a maze's current state on a Tkinter Canvas."""
+"""Draw maze cells and solution paths on a Tkinter Canvas."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from maze.coordinates import Coordinate
 from maze.maze import Maze
+from maze.search.cost import calculate_path_cost
 
 if TYPE_CHECKING:
     from tkinter import Canvas
@@ -18,6 +20,8 @@ GOAL_COLOR = "#15803d"
 GRID_COLOR = "#9ca3af"
 TEXT_COLOR = "#111827"
 ENDPOINT_TEXT_COLOR = "#ffffff"
+PATH_COLOR = "#8b5cf6"
+PATH_TAG = "solution-path"
 
 
 def draw_maze(canvas: Canvas, maze: Maze, *, cell_size: int = 32) -> None:
@@ -68,3 +72,42 @@ def draw_maze(canvas: Canvas, maze: Maze, *, cell_size: int = 32) -> None:
                     text=label,
                     fill=ENDPOINT_TEXT_COLOR if endpoint else TEXT_COLOR,
                 )
+
+
+def draw_solution_path(
+    canvas: Canvas,
+    maze: Maze,
+    path: tuple[Coordinate, ...],
+    *,
+    cell_size: int = 32,
+) -> None:
+    """Highlight a valid solution path without changing the maze drawing."""
+    if not isinstance(maze, Maze):
+        raise TypeError("maze must be a Maze")
+    if isinstance(cell_size, bool) or not isinstance(cell_size, int):
+        raise TypeError("cell_size must be an integer")
+    if cell_size <= 0:
+        raise ValueError("cell_size must be positive")
+    if not isinstance(path, tuple):
+        raise TypeError("path must be a tuple")
+
+    if path:
+        try:
+            calculate_path_cost(maze, path)
+        except IndexError:
+            raise ValueError("path is outside the maze") from None
+        if path[0] != maze.start or path[-1] != maze.goal:
+            raise ValueError("path must run from start to goal")
+
+    canvas.delete(PATH_TAG)
+    inset = min(3, cell_size // 4)
+    outline_width = min(3, max(1, cell_size // 8))
+    for row, col in path:
+        x0 = col * cell_size + inset
+        y0 = row * cell_size + inset
+        x1 = (col + 1) * cell_size - inset
+        y1 = (row + 1) * cell_size - inset
+        canvas.create_rectangle(
+            x0, y0, x1, y1,
+            fill="", outline=PATH_COLOR, width=outline_width, tags=PATH_TAG,
+        )

@@ -1,7 +1,7 @@
 """Launch the Tkinter maze viewer with generation and search controls."""
 
 from maze.generation import generate_maze
-from maze.gui.renderer import draw_maze
+from maze.gui.renderer import draw_maze, draw_solution_path
 from maze.maze import Maze
 from maze.search.astar import AStarSearch
 from maze.search.bfs import BreadthFirstSearch
@@ -196,6 +196,10 @@ def launch_window() -> None:
             return
 
         result, elapsed = measure_search_execution(algorithm_type(), current_maze)
+        draw_solution_path(
+            canvas, current_maze, result.path if result.found else (),
+            cell_size=CELL_SIZE,
+        )
         result_label.configure(text=_format_search_result(name, result, elapsed))
         error_label.configure(text="")
 
