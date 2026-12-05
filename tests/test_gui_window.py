@@ -59,13 +59,21 @@ class FakeLabel(FakeWidget):
 
 
 class FakeButton(FakeWidget):
-    def __init__(self, parent: object, *, text: str, command: object) -> None:
+    def __init__(
+        self, parent: object, *, text: str, command: object, state: str = "normal"
+    ) -> None:
         super().__init__(parent)
         self.text = text
         self.command = command
+        self.state = state
+
+    def configure(self, *, text: str, state: str) -> None:
+        self.text = text
+        self.state = state
 
     def invoke(self) -> None:
-        self.command()
+        if self.state != "disabled":
+            self.command()
 
 
 class FakeCombobox(FakeWidget):
@@ -167,7 +175,10 @@ class TestLaunchWindow(unittest.TestCase):
         return entry
 
     def _make_button(self, parent: object, **options: object) -> FakeButton:
-        button = FakeButton(parent, text=options["text"], command=options["command"])
+        button = FakeButton(
+            parent, text=options["text"], command=options["command"],
+            state=options.get("state", "normal"),
+        )
         self.buttons.append(button)
         return button
 
@@ -187,8 +198,16 @@ class TestLaunchWindow(unittest.TestCase):
         return next(button for button in self.buttons if button.text == "Run Search")
 
     @property
+    def pause_button(self) -> FakeButton:
+        return self.buttons[2]
+
+    @property
     def algorithm_box(self) -> FakeCombobox:
         return self.comboboxes[0]
+
+    @property
+    def speed_box(self) -> FakeCombobox:
+        return self.comboboxes[1]
 
     @property
     def error_text(self) -> str:
@@ -223,17 +242,31 @@ class TestLaunchWindow(unittest.TestCase):
         )
         self.assertEqual(self.error_text, "")
         self.assertEqual(self.result_text, "")
-        self.assertEqual(len(self.buttons), 2)
+        self.assertEqual(len(self.buttons), 3)
         self.assertEqual(self.button.text, "Generate New Maze")
         self.assertIs(self.button.parent, self.controls)
         self.assertEqual(self.run_button.text, "Run Search")
-        self.ttk.Combobox.assert_called_once_with(
-            self.controls,
-            values=("BFS", "DFS", "UCS", "Greedy Best-First", "A*"),
-            state="readonly",
-            width=18,
+        self.assertEqual(self.pause_button.text, "Pause")
+        self.assertEqual(self.pause_button.state, "disabled")
+        self.assertEqual(self.ttk.Combobox.call_count, 2)
+        self.assertEqual(
+            self.ttk.Combobox.call_args_list,
+            [
+                call(
+                    self.controls,
+                    values=("BFS", "DFS", "UCS", "Greedy Best-First", "A*"),
+                    state="readonly",
+                    width=18,
+                ),
+                call(
+                    self.controls, values=("Slow", "Normal", "Fast"),
+                    state="readonly", width=18,
+                ),
+            ],
         )
         self.assertEqual(self.algorithm_box.get(), "BFS")
+        self.assertEqual(self.speed_box.get(), "Normal")
+        self.assertEqual(self.speed_box.state, "readonly")
         generate.assert_called_once_with(
             15, 20, wall_probability=0.3, weighted_probability=0.25,
             max_cost=9, seed=None,
@@ -661,6 +694,8 @@ class TestLaunchWindow(unittest.TestCase):
                 self.result_text,
                 "Algorithm: BFS\nStatus: Animating exploration...",
             )
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "normal"))
             self.assertEqual(len(self.scheduler.pending), 1)
             self.path_overlay.assert_called_once_with(
                 self.canvas, maze, (), cell_size=32
@@ -1083,6 +1118,8 @@ class TestLaunchWindow(unittest.TestCase):
             )
             self.assertEqual(self.canvas.delete.call_args_list, [call(SEARCH_TAG)] * 2)
             self.assertFalse(self.scheduler.pending)
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "disabled"))
             self.assertEqual(len(self.scheduler.scheduled), len(events) + 1)
             self.assertTrue(all(
                 delay == window.ANIMATION_DELAY_MS
@@ -1125,6 +1162,7 @@ class TestLaunchWindow(unittest.TestCase):
             self.event_overlay.assert_not_called()
             self.scheduler.advance()
             self.assertFalse(self.scheduler.pending)
+            self.assertEqual(self.pause_button.state, "disabled")
             self.assertEqual(
                 self.path_overlay.call_args,
                 call(self.canvas, maze, (maze.start,), cell_size=window.CELL_SIZE),
@@ -1148,6 +1186,7 @@ class TestLaunchWindow(unittest.TestCase):
             self.assertIn("Path length: N/A", self.result_text)
             self.assertIn("Execution time: 0.200000 s", self.result_text)
             self.assertFalse(self.scheduler.pending)
+            self.assertEqual(self.pause_button.state, "disabled")
             self.assertEqual(self.path_overlay.call_count, 3)
             self.assertEqual(self.canvas.delete.call_args_list, [call(SEARCH_TAG)] * 4)
 
@@ -1193,6 +1232,8 @@ class TestLaunchWindow(unittest.TestCase):
                 self.result_text,
                 "Algorithm: A*\nStatus: Animating exploration...",
             )
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "normal"))
             pending = dict(self.scheduler.pending)
             old_callback()
             self.assertEqual(self.scheduler.pending, pending)
@@ -1299,6 +1340,8 @@ class TestLaunchWindow(unittest.TestCase):
             self.assertEqual(self.canvas.delete.call_args_list.count(call("all")), 2)
             self.assertEqual(self.result_text, "")
             self.assertEqual(self.algorithm_box.get(), "BFS")
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "disabled"))
             self.assertEqual(self.error_text, "")
             old_callback()
             self.assertEqual(self.event_overlay.call_count, 2)
@@ -1343,6 +1386,416 @@ class TestLaunchWindow(unittest.TestCase):
             self.assertEqual(self.canvas.mock_calls, before_canvas)
             self.event_overlay.assert_not_called()
             self.assertEqual(self.path_overlay.call_count, 1)
+
+    def test_speed_selected_before_search_and_after_completion(self) -> None:
+        maze = Maze(1, 2)
+        result = SearchResult(
+            found=True,
+            path=(maze.start, maze.goal),
+            statistics=SearchStatistics(2, 1, 1, 1),
+            events=(SearchEvent(SearchEventType.GOAL_FOUND, maze.goal),),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze") as draw,
+            patch.object(
+                window, "measure_search_execution", return_value=(result, 0.25)
+            ) as measure,
+        ):
+            window.launch_window()
+            self.assertEqual(window.ANIMATION_SPEEDS,
+                             {"Slow": 150, "Normal": 20, "Fast": 5})
+            self.speed_box.set("Slow")
+            self.pause_button.invoke()
+            self.assertFalse(self.scheduler.pending)
+            measure.assert_not_called()
+
+            self.run_button.invoke()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 150)
+            self.finish_animation()
+            self.assertEqual(self.result_text.splitlines()[-1],
+                             "Execution time: 0.250000 s")
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "disabled"))
+            scheduled_count = len(self.scheduler.scheduled)
+            self.speed_box.set("Fast")
+            self.assertEqual(len(self.scheduler.scheduled), scheduled_count)
+            self.assertFalse(self.scheduler.pending)
+
+            self.run_button.invoke()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 5)
+            self.finish_animation()
+            self.assertEqual(self.speed_box.get(), "Fast")
+            self.assertEqual(self.pause_button.state, "disabled")
+            self.assertEqual(measure.call_count, 2)
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+
+    def test_speed_changes_apply_after_already_scheduled_frame(self) -> None:
+        maze = Maze(1, 3)
+        events = (
+            SearchEvent(SearchEventType.DISCOVERED, (0, 0)),
+            SearchEvent(SearchEventType.EXPANDED, (0, 0)),
+            SearchEvent(SearchEventType.DISCOVERED, (0, 1)),
+            SearchEvent(SearchEventType.GOAL_FOUND, (0, 2)),
+        )
+        result = SearchResult(
+            found=True,
+            path=((0, 0), (0, 1), (0, 2)),
+            statistics=SearchStatistics(3, 2, 2, 2),
+            events=events,
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze") as draw,
+            patch.object(
+                window, "measure_search_execution", return_value=(result, 0.1)
+            ) as measure,
+        ):
+            window.launch_window()
+            self.speed_box.set("Slow")
+            self.run_button.invoke()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 150)
+            self.scheduler.advance()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 150)
+
+            self.speed_box.set("Fast")
+            self.assertEqual(self.scheduler.scheduled[-1][1], 150)
+            self.assertEqual(self.event_overlay.call_count, 1)
+            self.scheduler.advance()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 5)
+
+            self.speed_box.set("Slow")
+            self.assertEqual(self.scheduler.scheduled[-1][1], 5)
+            self.scheduler.advance()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 150)
+            self.finish_animation()
+            self.assertEqual(
+                self.event_overlay.call_args_list,
+                [call(self.canvas, maze, event, cell_size=window.CELL_SIZE)
+                 for event in events],
+            )
+            self.assertIn("Execution time: 0.100000 s", self.result_text)
+            self.assertEqual(self.pause_button.state, "disabled")
+            measure.assert_called_once()
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+
+    def test_pause_resume_preserves_progress_overlays_and_results(self) -> None:
+        maze = Maze(1, 3)
+        maze.set_cost((0, 1), 9)
+        before_maze = maze.to_json()
+        events = (
+            SearchEvent(SearchEventType.DISCOVERED, (0, 0)),
+            SearchEvent(SearchEventType.EXPANDED, (0, 0)),
+            SearchEvent(SearchEventType.DISCOVERED, (0, 1)),
+            SearchEvent(SearchEventType.GOAL_FOUND, (0, 2)),
+        )
+        result = SearchResult(
+            found=True,
+            path=((0, 0), (0, 1), (0, 2)),
+            statistics=SearchStatistics(3, 2, 2, 10),
+            events=events,
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze", wraps=draw_maze) as draw,
+            patch.object(
+                window, "measure_search_execution", return_value=(result, 0.12)
+            ) as measure,
+        ):
+            self.event_overlay.side_effect = draw_search_event
+            window.launch_window()
+            self.run_button.invoke()
+            self.scheduler.advance()
+            self.scheduler.advance()
+            self.assertEqual(self.event_overlay.call_count, 2)
+            pending_id, _, stale_callback = self.scheduler.scheduled[-1]
+            before_canvas = list(self.canvas.mock_calls)
+
+            self.pause_button.invoke()
+            self.assertIn(pending_id, self.scheduler.cancelled)
+            self.assertFalse(self.scheduler.pending)
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Resume", "normal"))
+            self.assertEqual(
+                self.result_text,
+                "Algorithm: BFS\nStatus: Paused\nProgress: 2 / 4 events",
+            )
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+            self.assertEqual(self.event_overlay.call_count, 2)
+            self.assertEqual(self.path_overlay.call_count, 1)
+            stale_callback()
+            self.assertEqual(self.event_overlay.call_count, 2)
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+
+            self.speed_box.set("Fast")
+            self.pause_button.invoke()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 5)
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "normal"))
+            self.assertEqual(
+                self.result_text,
+                "Algorithm: BFS\nStatus: Animating exploration...",
+            )
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+            self.scheduler.advance()
+            self.assertEqual(
+                self.event_overlay.call_args,
+                call(self.canvas, maze, events[2], cell_size=window.CELL_SIZE),
+            )
+            self.finish_animation()
+            self.assertEqual(
+                self.event_overlay.call_args_list,
+                [call(self.canvas, maze, event, cell_size=window.CELL_SIZE)
+                 for event in events],
+            )
+            self.assertEqual(
+                self.path_overlay.call_args,
+                call(self.canvas, maze, result.path, cell_size=window.CELL_SIZE),
+            )
+            self.assertIn("Path cost: 10", self.result_text)
+            self.assertIn("Execution time: 0.120000 s", self.result_text)
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "disabled"))
+            self.assertFalse(self.scheduler.pending)
+            self.assertEqual(maze.to_json(), before_maze)
+            measure.assert_called_once()
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+
+    def test_rapid_pause_resume_never_leaves_duplicate_callbacks(self) -> None:
+        maze = Maze(1, 1)
+        event = SearchEvent(SearchEventType.GOAL_FOUND, maze.goal)
+        result = SearchResult(
+            found=True, path=(maze.start,),
+            statistics=SearchStatistics(1, 0, 0, 0), events=(event,),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze),
+            patch.object(window, "draw_maze"),
+            patch.object(
+                window, "measure_search_execution", return_value=(result, 0.1)
+            ) as measure,
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            stale_callbacks = []
+            for _ in range(2):
+                identifier, _, callback = self.scheduler.scheduled[-1]
+                stale_callbacks.append(callback)
+                self.pause_button.invoke()
+                self.assertIn(identifier, self.scheduler.cancelled)
+                self.assertFalse(self.scheduler.pending)
+                self.pause_button.invoke()
+                self.assertEqual(len(self.scheduler.pending), 1)
+            for callback in stale_callbacks:
+                callback()
+            self.assertEqual(len(self.scheduler.pending), 1)
+            self.event_overlay.assert_not_called()
+            self.finish_animation()
+            self.event_overlay.assert_called_once_with(
+                self.canvas, maze, event, cell_size=window.CELL_SIZE
+            )
+            self.assertFalse(self.scheduler.pending)
+            self.assertEqual(self.pause_button.state, "disabled")
+            measure.assert_called_once()
+
+    def test_new_search_while_paused_starts_at_zero_with_current_speed(self) -> None:
+        maze = Maze(1, 2)
+        old_events = (
+            SearchEvent(SearchEventType.DISCOVERED, maze.start),
+            SearchEvent(SearchEventType.GOAL_FOUND, maze.goal),
+        )
+        new_event = SearchEvent(SearchEventType.GOAL_FOUND, maze.goal)
+        path = (maze.start, maze.goal)
+        old_result = SearchResult(
+            found=True, path=path, statistics=SearchStatistics(2, 1, 1, 1),
+            events=old_events,
+        )
+        new_result = SearchResult(
+            found=True, path=path, statistics=SearchStatistics(2, 0, 1, 1),
+            events=(new_event,),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze) as generate,
+            patch.object(window, "draw_maze") as draw,
+            patch.object(
+                window, "measure_search_execution",
+                side_effect=((old_result, 0.1), (new_result, 0.2)),
+            ) as measure,
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            self.scheduler.advance()
+            _, _, old_callback = self.scheduler.scheduled[-1]
+            self.pause_button.invoke()
+            self.assertIn("Progress: 1 / 2 events", self.result_text)
+            self.speed_box.set("Fast")
+            paused_text = self.result_text
+            self.algorithm_box.set("Unknown")
+            self.run_button.invoke()
+            self.assertEqual(self.result_text, paused_text)
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Resume", "normal"))
+            self.assertFalse(self.scheduler.pending)
+            self.assertEqual(measure.call_count, 1)
+            self.algorithm_box.set("A*")
+            self.run_button.invoke()
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "normal"))
+            self.assertEqual(self.scheduler.scheduled[-1][1], 5)
+            self.assertEqual(
+                self.result_text,
+                "Algorithm: A*\nStatus: Animating exploration...",
+            )
+            old_callback()
+            self.assertEqual(self.event_overlay.call_count, 1)
+            self.finish_animation()
+            self.assertEqual(
+                self.event_overlay.call_args_list,
+                [
+                    call(self.canvas, maze, old_events[0], cell_size=window.CELL_SIZE),
+                    call(self.canvas, maze, new_event, cell_size=window.CELL_SIZE),
+                ],
+            )
+            self.assertEqual(
+                self.path_overlay.call_args,
+                call(self.canvas, maze, new_result.path, cell_size=window.CELL_SIZE),
+            )
+            self.assertIn("Algorithm: A*", self.result_text)
+            self.assertIn("Execution time: 0.200000 s", self.result_text)
+            self.assertEqual(self.pause_button.state, "disabled")
+
+        generate.assert_called_once()
+        draw.assert_called_once()
+        self.assertEqual(measure.call_count, 2)
+
+    def test_regeneration_while_paused_preserves_or_resets_playback(self) -> None:
+        first, second = Maze(1, 2), Maze(1, 1)
+        first_events = (
+            SearchEvent(SearchEventType.DISCOVERED, first.start),
+            SearchEvent(SearchEventType.GOAL_FOUND, first.goal),
+        )
+        first_result = SearchResult(
+            found=True, path=(first.start, first.goal),
+            statistics=SearchStatistics(2, 1, 1, 1), events=first_events,
+        )
+        second_result = SearchResult(
+            found=True, path=(second.start,),
+            statistics=SearchStatistics(1, 0, 0, 0), events=(),
+        )
+        with (
+            patch.object(window, "generate_maze", side_effect=(first, second)) as generate,
+            patch.object(window, "draw_maze", wraps=draw_maze) as draw,
+            patch.object(
+                window, "measure_search_execution",
+                side_effect=((first_result, 0.1), (second_result, 0.2)),
+            ) as measure,
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            self.scheduler.advance()
+            _, _, stale_callback = self.scheduler.scheduled[-1]
+            self.pause_button.invoke()
+            paused_text = self.result_text
+            self.speed_box.set("Fast")
+            self.algorithm_box.set("A*")
+            self.entries["Rows"].value = "51"
+            self.entries["Columns"].value = "50"
+            before_canvas = list(self.canvas.mock_calls)
+            self.button.invoke()
+            self.assertEqual(generate.call_count, 1)
+            self.assertEqual(draw.call_count, 1)
+            self.assertEqual(self.result_text, paused_text)
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Resume", "normal"))
+            self.assertEqual(self.speed_box.get(), "Fast")
+            self.assertFalse(self.scheduler.pending)
+            self.assertEqual(self.error_text, "Maze is too large. Maximum: 2500 cells.")
+
+            self.entries["Rows"].value = "1"
+            self.entries["Columns"].value = "1"
+            self.button.invoke()
+            self.assertEqual(generate.call_count, 2)
+            self.assertEqual(draw.call_count, 2)
+            self.assertEqual(self.result_text, "")
+            self.assertEqual((self.pause_button.text, self.pause_button.state),
+                             ("Pause", "disabled"))
+            self.assertEqual(self.speed_box.get(), "Fast")
+            self.assertEqual(self.algorithm_box.get(), "A*")
+            self.assertFalse(self.scheduler.pending)
+            before_calls = list(self.canvas.mock_calls)
+            before_events = self.event_overlay.call_count
+            stale_callback()
+            self.assertEqual(self.canvas.mock_calls, before_calls)
+            self.assertEqual(self.event_overlay.call_count, before_events)
+
+            self.run_button.invoke()
+            self.assertEqual(self.scheduler.scheduled[-1][1], 5)
+            self.finish_animation()
+            self.assertIs(measure.call_args.args[1], second)
+            self.assertIn("Path length: 0 moves", self.result_text)
+
+        self.assertEqual(measure.call_count, 2)
+
+    def test_close_while_paused_ignores_stale_callback(self) -> None:
+        maze = Maze(1, 1)
+        result = SearchResult(
+            found=True, path=(maze.start,),
+            statistics=SearchStatistics(1, 0, 0, 0),
+            events=(SearchEvent(SearchEventType.GOAL_FOUND, maze.goal),),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze),
+            patch.object(window, "draw_maze"),
+            patch.object(window, "measure_search_execution", return_value=(result, 0.1)),
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            _, _, stale_callback = self.scheduler.scheduled[-1]
+            self.pause_button.invoke()
+            self.assertFalse(self.scheduler.pending)
+            self.root.protocol.call_args.args[1]()
+            self.root.destroy.assert_called_once_with()
+            before_canvas = list(self.canvas.mock_calls)
+            stale_callback()
+            self.assertEqual(self.canvas.mock_calls, before_canvas)
+            self.event_overlay.assert_not_called()
+
+    def test_close_when_idle(self) -> None:
+        with (
+            patch.object(window, "generate_maze", return_value=Maze(1, 1)),
+            patch.object(window, "draw_maze"),
+        ):
+            window.launch_window()
+            self.assertEqual(self.pause_button.state, "disabled")
+            self.root.protocol.call_args.args[1]()
+            self.root.destroy.assert_called_once_with()
+            self.assertFalse(self.scheduler.pending)
+
+    def test_close_after_completion(self) -> None:
+        maze = Maze(1, 1)
+        result = SearchResult(
+            found=True, path=(maze.start,),
+            statistics=SearchStatistics(1, 0, 0, 0), events=(),
+        )
+        with (
+            patch.object(window, "generate_maze", return_value=maze),
+            patch.object(window, "draw_maze"),
+            patch.object(window, "measure_search_execution", return_value=(result, 0.1)),
+        ):
+            window.launch_window()
+            self.run_button.invoke()
+            self.finish_animation()
+            self.assertEqual(self.pause_button.state, "disabled")
+            self.root.protocol.call_args.args[1]()
+            self.root.destroy.assert_called_once_with()
+            self.assertFalse(self.scheduler.pending)
 
     def test_imports_do_not_initialize_tkinter_or_generate_a_maze(self) -> None:
         try:

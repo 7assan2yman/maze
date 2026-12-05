@@ -1,5 +1,7 @@
 """Launch the Tkinter maze viewer with generation and search controls."""
 
+from collections.abc import Callable
+
 from maze.generation import generate_maze
 from maze.gui.renderer import SEARCH_TAG, draw_maze, draw_search_event, draw_solution_path
 from maze.maze import Maze
@@ -17,6 +19,7 @@ MAX_VIEWPORT_WIDTH = 800
 MAX_VIEWPORT_HEIGHT = 600
 CELL_SIZE = 32
 ANIMATION_DELAY_MS = 20
+ANIMATION_SPEEDS = {"Slow": 150, "Normal": ANIMATION_DELAY_MS, "Fast": 5}
 ALGORITHMS = {
     "BFS": BreadthFirstSearch,
     "DFS": DepthFirstSearch,
@@ -131,12 +134,32 @@ def launch_window() -> None:
     )
     algorithm_box.set("BFS")
     algorithm_box.grid(row=5, column=1, sticky="w", pady=(8, 0))
+    tk.Label(controls, text="Animation speed:").grid(
+        row=6, column=0, sticky="e", padx=(0, 4), pady=(4, 0)
+    )
+    speed_box = ttk.Combobox(
+        controls, values=tuple(ANIMATION_SPEEDS), state="readonly", width=18
+    )
+    speed_box.set("Normal")
+    speed_box.grid(row=6, column=1, sticky="w", pady=(4, 0))
     result_label = tk.Label(controls, text="", justify="left", anchor="w")
-    result_label.grid(row=6, column=0, columnspan=4, sticky="w", pady=(8, 0))
+    result_label.grid(row=7, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
     current_maze: Maze | None = None
     playback_session = 0
     pending_callback: str | None = None
+    playback_state = "idle"
+    playback_step: Callable[[int], None] | None = None
+    playback_info: tuple[str, int] | None = None
+    event_index = 0
+
+    def set_playback_state(state: str) -> None:
+        nonlocal playback_state
+        playback_state = state
+        pause_button.configure(
+            text="Resume" if state == "paused" else "Pause",
+            state="normal" if state in ("running", "paused") else "disabled",
+        )
 
     def cancel_playback() -> None:
         nonlocal playback_session, pending_callback
@@ -145,8 +168,20 @@ def launch_window() -> None:
             root.after_cancel(pending_callback)
             pending_callback = None
 
+    def schedule_next_event() -> None:
+        nonlocal pending_callback
+        if playback_state != "running" or pending_callback is not None:
+            return
+        if playback_step is None:
+            return
+        step = playback_step
+        session = playback_session
+        pending_callback = root.after(
+            ANIMATION_SPEEDS[speed_box.get()], lambda: step(session)
+        )
+
     def regenerate() -> None:
-        nonlocal current_maze
+        nonlocal current_maze, playback_step, playback_info, event_index
         try:
             rows = _parse_integer(
                 entries["Rows"].get(), "Rows must be a positive integer."
@@ -193,11 +228,15 @@ def launch_window() -> None:
         canvas.xview_moveto(0)
         canvas.yview_moveto(0)
         current_maze = maze
+        playback_step = None
+        playback_info = None
+        event_index = 0
+        set_playback_state("idle")
         result_label.configure(text="")
         error_label.configure(text="")
 
     def run_search() -> None:
-        nonlocal playback_session, pending_callback
+        nonlocal playback_step, playback_info, event_index
         maze = current_maze
         if maze is None:
             error_label.configure(text="Generate a maze before running a search.")
@@ -215,12 +254,14 @@ def launch_window() -> None:
         result_label.configure(text=f"Algorithm: {name}\nStatus: Animating exploration...")
         error_label.configure(text="")
 
-        session = playback_session
         events = result.events
         event_index = 0
+        playback_info = (name, len(events))
+        set_playback_state("running")
 
-        def play_next_event() -> None:
+        def play_next_event(session: int) -> None:
             nonlocal event_index, pending_callback, playback_session
+            nonlocal playback_step, playback_info
             if session != playback_session:
                 return
             pending_callback = None
@@ -229,14 +270,35 @@ def launch_window() -> None:
                 if result.found:
                     draw_solution_path(canvas, maze, result.path, cell_size=CELL_SIZE)
                 result_label.configure(text=_format_search_result(name, result, elapsed))
+                playback_step = None
+                playback_info = None
+                set_playback_state("completed")
                 playback_session += 1
                 return
 
             draw_search_event(canvas, maze, events[event_index], cell_size=CELL_SIZE)
             event_index += 1
-            pending_callback = root.after(ANIMATION_DELAY_MS, play_next_event)
+            schedule_next_event()
 
-        pending_callback = root.after(ANIMATION_DELAY_MS, play_next_event)
+        playback_step = play_next_event
+        schedule_next_event()
+
+    def toggle_pause() -> None:
+        if playback_state == "running" and playback_info is not None:
+            cancel_playback()
+            set_playback_state("paused")
+            name, total = playback_info
+            result_label.configure(
+                text=f"Algorithm: {name}\nStatus: Paused\n"
+                     f"Progress: {event_index} / {total} events"
+            )
+        elif playback_state == "paused" and playback_info is not None:
+            name, _ = playback_info
+            set_playback_state("running")
+            result_label.configure(
+                text=f"Algorithm: {name}\nStatus: Animating exploration..."
+            )
+            schedule_next_event()
 
     def close_window() -> None:
         cancel_playback()
@@ -248,6 +310,10 @@ def launch_window() -> None:
     tk.Button(controls, text="Run Search", command=run_search).grid(
         row=5, column=2, columnspan=2, pady=(8, 0)
     )
+    pause_button = tk.Button(
+        controls, text="Pause", command=toggle_pause, state="disabled"
+    )
+    pause_button.grid(row=6, column=2, columnspan=2, pady=(4, 0))
     root.protocol("WM_DELETE_WINDOW", close_window)
     regenerate()
     root.mainloop()
