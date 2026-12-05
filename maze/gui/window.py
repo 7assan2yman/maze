@@ -4,6 +4,12 @@ from maze.generation import generate_maze
 from maze.gui.renderer import draw_maze
 
 
+MAX_MAZE_CELLS = 2500
+MAX_VIEWPORT_WIDTH = 800
+MAX_VIEWPORT_HEIGHT = 600
+CELL_SIZE = 32
+
+
 def _parse_integer(value: str, error_message: str) -> int:
     try:
         return int(value.strip())
@@ -62,8 +68,25 @@ def launch_window() -> None:
         entry.grid(row=row, column=column + 1, sticky="w", padx=(0, 12), pady=2)
         entries[name] = entry
 
-    canvas = tk.Canvas(root)
-    canvas.pack(padx=12, pady=12)
+    canvas_frame = tk.Frame(root)
+    canvas_frame.pack(padx=12, pady=12)
+    canvas_frame.grid_rowconfigure(0, weight=1)
+    canvas_frame.grid_columnconfigure(0, weight=1)
+
+    canvas = tk.Canvas(canvas_frame)
+    canvas.grid(row=0, column=0, sticky="nsew")
+    vertical_scrollbar = tk.Scrollbar(
+        canvas_frame, orient="vertical", command=canvas.yview
+    )
+    vertical_scrollbar.grid(row=0, column=1, sticky="ns")
+    horizontal_scrollbar = tk.Scrollbar(
+        canvas_frame, orient="horizontal", command=canvas.xview
+    )
+    horizontal_scrollbar.grid(row=1, column=0, sticky="ew")
+    canvas.configure(
+        yscrollcommand=vertical_scrollbar.set,
+        xscrollcommand=horizontal_scrollbar.set,
+    )
 
     error_label = tk.Label(controls, text="", fg="#b91c1c")
     error_label.grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
@@ -76,6 +99,10 @@ def launch_window() -> None:
             cols = _parse_integer(
                 entries["Columns"].get(), "Columns must be a positive integer."
             )
+            if rows > 0 and cols > 0 and rows * cols > MAX_MAZE_CELLS:
+                raise ValueError(
+                    f"Maze is too large. Maximum: {MAX_MAZE_CELLS} cells."
+                )
             wall_probability = _parse_probability(
                 entries["Wall probability"].get(), "Wall probability"
             )
@@ -102,7 +129,13 @@ def launch_window() -> None:
             error_label.configure(text=_validation_message(error))
             return
 
-        draw_maze(canvas, maze)
+        draw_maze(canvas, maze, cell_size=CELL_SIZE)
+        canvas.configure(
+            width=min(maze.cols * CELL_SIZE, MAX_VIEWPORT_WIDTH),
+            height=min(maze.rows * CELL_SIZE, MAX_VIEWPORT_HEIGHT),
+        )
+        canvas.xview_moveto(0)
+        canvas.yview_moveto(0)
         error_label.configure(text="")
 
     tk.Button(controls, text="Generate New Maze", command=regenerate).grid(
