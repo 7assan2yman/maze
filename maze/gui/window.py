@@ -1,7 +1,5 @@
 """Launch the Tkinter maze viewer with generation and search controls."""
 
-from collections.abc import Callable
-
 from maze.generation import generate_maze
 from maze.gui.renderer import SEARCH_TAG, draw_maze, draw_search_event, draw_solution_path
 from maze.maze import Maze
@@ -143,14 +141,13 @@ def launch_window() -> None:
     speed_box.set("Normal")
     speed_box.grid(row=6, column=1, sticky="w", pady=(4, 0))
     result_label = tk.Label(controls, text="", justify="left", anchor="w")
-    result_label.grid(row=7, column=0, columnspan=4, sticky="w", pady=(8, 0))
+    result_label.grid(row=8, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
     current_maze: Maze | None = None
     playback_session = 0
     pending_callback: str | None = None
     playback_state = "idle"
-    playback_step: Callable[[int], None] | None = None
-    playback_info: tuple[str, int] | None = None
+    last_search: tuple[str, Maze, SearchResult, float] | None = None
     event_index = 0
 
     def set_playback_state(state: str) -> None:
@@ -160,6 +157,13 @@ def launch_window() -> None:
             text="Resume" if state == "paused" else "Pause",
             state="normal" if state in ("running", "paused") else "disabled",
         )
+        can_step = (
+            state == "paused"
+            and last_search is not None
+            and event_index < len(last_search[2].events)
+        )
+        step_button.configure(state="normal" if can_step else "disabled")
+        replay_button.configure(state="normal" if last_search else "disabled")
 
     def cancel_playback() -> None:
         nonlocal playback_session, pending_callback
@@ -172,16 +176,65 @@ def launch_window() -> None:
         nonlocal pending_callback
         if playback_state != "running" or pending_callback is not None:
             return
-        if playback_step is None:
-            return
-        step = playback_step
         session = playback_session
         pending_callback = root.after(
-            ANIMATION_SPEEDS[speed_box.get()], lambda: step(session)
+            ANIMATION_SPEEDS[speed_box.get()], lambda: play_next_event(session)
         )
 
+    def finish_playback() -> None:
+        if last_search is None:
+            return
+        name, maze, result, elapsed = last_search
+        cancel_playback()
+        canvas.delete(SEARCH_TAG)
+        if result.found:
+            draw_solution_path(canvas, maze, result.path, cell_size=CELL_SIZE)
+        result_label.configure(text=_format_search_result(name, result, elapsed))
+        set_playback_state("completed")
+
+    def advance_one_event() -> None:
+        nonlocal event_index
+        if last_search is None or event_index >= len(last_search[2].events):
+            return
+        name, maze, result, _ = last_search
+        draw_search_event(canvas, maze, result.events[event_index], cell_size=CELL_SIZE)
+        event_index += 1
+        if event_index == len(result.events):
+            finish_playback()
+        elif playback_state == "paused":
+            result_label.configure(
+                text=f"Algorithm: {name}\nStatus: Paused\n"
+                     f"Progress: {event_index} / {len(result.events)} events"
+            )
+
+    def play_next_event(session: int) -> None:
+        nonlocal pending_callback
+        if session != playback_session or playback_state != "running":
+            return
+        pending_callback = None
+        advance_one_event()
+        if playback_state == "running":
+            schedule_next_event()
+
+    def start_playback() -> None:
+        nonlocal event_index
+        if last_search is None:
+            return
+        name, maze, result, _ = last_search
+        cancel_playback()
+        canvas.delete(SEARCH_TAG)
+        draw_solution_path(canvas, maze, (), cell_size=CELL_SIZE)
+        event_index = 0
+        result_label.configure(text=f"Algorithm: {name}\nStatus: Animating exploration...")
+        error_label.configure(text="")
+        set_playback_state("running")
+        if result.events:
+            schedule_next_event()
+        else:
+            finish_playback()
+
     def regenerate() -> None:
-        nonlocal current_maze, playback_step, playback_info, event_index
+        nonlocal current_maze, last_search, event_index
         try:
             rows = _parse_integer(
                 entries["Rows"].get(), "Rows must be a positive integer."
@@ -228,15 +281,14 @@ def launch_window() -> None:
         canvas.xview_moveto(0)
         canvas.yview_moveto(0)
         current_maze = maze
-        playback_step = None
-        playback_info = None
+        last_search = None
         event_index = 0
         set_playback_state("idle")
         result_label.configure(text="")
         error_label.configure(text="")
 
     def run_search() -> None:
-        nonlocal playback_step, playback_info, event_index
+        nonlocal last_search
         maze = current_maze
         if maze is None:
             error_label.configure(text="Generate a maze before running a search.")
@@ -247,58 +299,34 @@ def launch_window() -> None:
             error_label.configure(text="Select a valid algorithm.")
             return
 
-        cancel_playback()
-        canvas.delete(SEARCH_TAG)
-        draw_solution_path(canvas, maze, (), cell_size=CELL_SIZE)
         result, elapsed = measure_search_execution(algorithm_type(), maze)
-        result_label.configure(text=f"Algorithm: {name}\nStatus: Animating exploration...")
-        error_label.configure(text="")
-
-        events = result.events
-        event_index = 0
-        playback_info = (name, len(events))
-        set_playback_state("running")
-
-        def play_next_event(session: int) -> None:
-            nonlocal event_index, pending_callback, playback_session
-            nonlocal playback_step, playback_info
-            if session != playback_session:
-                return
-            pending_callback = None
-            if event_index == len(events):
-                canvas.delete(SEARCH_TAG)
-                if result.found:
-                    draw_solution_path(canvas, maze, result.path, cell_size=CELL_SIZE)
-                result_label.configure(text=_format_search_result(name, result, elapsed))
-                playback_step = None
-                playback_info = None
-                set_playback_state("completed")
-                playback_session += 1
-                return
-
-            draw_search_event(canvas, maze, events[event_index], cell_size=CELL_SIZE)
-            event_index += 1
-            schedule_next_event()
-
-        playback_step = play_next_event
-        schedule_next_event()
+        last_search = (name, maze, result, elapsed)
+        start_playback()
 
     def toggle_pause() -> None:
-        if playback_state == "running" and playback_info is not None:
+        if playback_state == "running" and last_search is not None:
             cancel_playback()
             set_playback_state("paused")
-            name, total = playback_info
+            name, _, result, _ = last_search
             result_label.configure(
                 text=f"Algorithm: {name}\nStatus: Paused\n"
-                     f"Progress: {event_index} / {total} events"
+                     f"Progress: {event_index} / {len(result.events)} events"
             )
-        elif playback_state == "paused" and playback_info is not None:
-            name, _ = playback_info
+        elif playback_state == "paused" and last_search is not None:
+            name = last_search[0]
             set_playback_state("running")
             result_label.configure(
                 text=f"Algorithm: {name}\nStatus: Animating exploration..."
             )
             schedule_next_event()
+
+    def step_forward() -> None:
+        if playback_state == "paused":
+            advance_one_event()
+
+    def replay() -> None:
+        if last_search is not None:
+            start_playback()
 
     def close_window() -> None:
         cancel_playback()
@@ -313,7 +341,15 @@ def launch_window() -> None:
     pause_button = tk.Button(
         controls, text="Pause", command=toggle_pause, state="disabled"
     )
-    pause_button.grid(row=6, column=2, columnspan=2, pady=(4, 0))
+    pause_button.grid(row=6, column=2, pady=(4, 0))
+    step_button = tk.Button(
+        controls, text="Step Forward", command=step_forward, state="disabled"
+    )
+    step_button.grid(row=6, column=3, pady=(4, 0))
+    replay_button = tk.Button(
+        controls, text="Replay", command=replay, state="disabled"
+    )
+    replay_button.grid(row=7, column=2, columnspan=2, pady=(4, 0))
     root.protocol("WM_DELETE_WINDOW", close_window)
     regenerate()
     root.mainloop()
