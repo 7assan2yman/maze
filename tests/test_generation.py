@@ -10,6 +10,7 @@ from maze.generation import generate_maze
 from maze.maze import Maze
 from maze.search.astar import AStarSearch
 from maze.search.bfs import BreadthFirstSearch
+from maze.search.cost import calculate_path_cost
 from maze.search.dfs import DepthFirstSearch
 from maze.search.greedy import GreedyBestFirstSearch
 from maze.search.ucs import UniformCostSearch
@@ -32,6 +33,22 @@ class TestGenerateMaze(unittest.TestCase):
         for source, destination in zip(path, path[1:]):
             self.assertIn(destination, maze.get_neighbors(source))
             self.assertEqual(maze.get_movement_cost(source, destination), 1)
+
+    def assert_valid_weighted_path(
+        self, maze: Maze, path: tuple[tuple[int, int], ...]
+    ) -> int:
+        self.assertTrue(path)
+        self.assertEqual(path[0], maze.start)
+        self.assertEqual(path[-1], maze.goal)
+        for source, destination in zip(path, path[1:]):
+            self.assertIn(destination, maze.get_neighbors(source))
+            self.assertEqual(
+                maze.get_movement_cost(source, destination),
+                maze.get_cell(destination).cost,
+            )
+        expected_cost = sum(maze.get_cell(position).cost for position in path[1:])
+        self.assertEqual(calculate_path_cost(maze, path), expected_cost)
+        return expected_cost
 
     def test_returns_new_maze_with_requested_dimensions_and_endpoints(self) -> None:
         maze = generate_maze(3, 5, seed=42)
@@ -307,9 +324,333 @@ class TestGenerateMaze(unittest.TestCase):
                     )
                 )
             maze = generate_maze(10, 10, wall_probability=1.0, seed=42)
+            weighted = generate_maze(
+                10, 10, wall_probability=1.0,
+                weighted_probability=1.0, seed=42,
+            )
 
         self.assertEqual(maze.start, (0, 0))
         self.assertEqual(maze.goal, (9, 9))
+        self.assertEqual(weighted.goal, (9, 9))
+
+    def test_default_weighting_preserves_unweighted_generation(self) -> None:
+        default = generate_maze(10, 10, wall_probability=0.4, seed=42)
+        explicit_zero = generate_maze(
+            10, 10,
+            wall_probability=0.4,
+            weighted_probability=0.0,
+            max_cost=2,
+            seed=42,
+        )
+
+        self.assertEqual(default.to_json(), explicit_zero.to_json())
+        self.assertTrue(all(cell.cost == 1 for row in default.grid for cell in row))
+
+    def test_weighted_probability_validation(self) -> None:
+        for probability in (0, 0.0, 0.3, 1, 1.0):
+            with self.subTest(valid=probability):
+                maze = generate_maze(
+                    2, 3, wall_probability=0.0,
+                    weighted_probability=probability, max_cost=2, seed=42,
+                )
+                self.assertEqual(maze.get_cell(maze.start).cost, 1)
+
+        for probability in (True, False, None, "0.3", [], {}, 0.3 + 0j):
+            with self.subTest(invalid_type=probability):
+                with self.assertRaises(TypeError):
+                    generate_maze(2, 2, weighted_probability=probability)
+
+        for probability in (-0.1, 1.1, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(invalid_value=probability):
+                with self.assertRaises(ValueError):
+                    generate_maze(2, 2, weighted_probability=probability)
+
+    def test_max_cost_validation_even_without_weighting(self) -> None:
+        for max_cost in (2, 5, 9, 100):
+            with self.subTest(valid=max_cost):
+                maze = generate_maze(
+                    2, 3, wall_probability=0.0,
+                    weighted_probability=1.0, max_cost=max_cost, seed=42,
+                )
+                self.assertEqual(maze.get_cell(maze.start).cost, 1)
+                for row in range(maze.rows):
+                    for col in range(maze.cols):
+                        position = (row, col)
+                        if position != maze.start:
+                            self.assertTrue(
+                                2 <= maze.get_cell(position).cost <= max_cost
+                            )
+
+        for max_cost in (2.5, True, False, None, "9", [], {}):
+            with self.subTest(invalid_type=max_cost):
+                with self.assertRaises(TypeError):
+                    generate_maze(2, 2, weighted_probability=0.0, max_cost=max_cost)
+
+        for max_cost in (0, 1, -1):
+            with self.subTest(invalid_value=max_cost):
+                with self.assertRaises(ValueError):
+                    generate_maze(2, 2, weighted_probability=0.0, max_cost=max_cost)
+
+    def test_weighted_selection_uses_probability_and_cost_range(self) -> None:
+        with patch("maze.generation.Random") as random_type:
+            rng = random_type.return_value
+            rng.choice.side_effect = lambda neighbors: neighbors[0]
+            rng.random.side_effect = (0.1, 0.3)
+            rng.randint.return_value = 9
+
+            maze = generate_maze(
+                1, 3, wall_probability=0.0,
+                weighted_probability=0.3, max_cost=9, seed=42,
+            )
+
+        random_type.assert_called_once_with(42)
+        self.assertEqual(rng.random.call_count, 2)
+        rng.randint.assert_called_once_with(2, 9)
+        self.assertEqual([cell.cost for cell in maze.grid[0]], [1, 9, 1])
+
+    def test_probability_one_with_max_cost_two_weights_all_nonstart_cells(self) -> None:
+        maze = generate_maze(
+            5, 5, wall_probability=0.0,
+            weighted_probability=1.0, max_cost=2, seed=42,
+        )
+
+        for row in range(maze.rows):
+            for col in range(maze.cols):
+                position = (row, col)
+                cell = maze.get_cell(position)
+                self.assertFalse(cell.is_wall)
+                self.assertEqual(cell.cost, 1 if position == maze.start else 2)
+
+        result = BreadthFirstSearch().search(maze)
+        self.assertTrue(result.found)
+        self.assertEqual(result.statistics.path_cost, 2 * (len(result.path) - 1))
+
+    def test_full_weighting_preserves_wall_costs_and_bounds(self) -> None:
+        maze = generate_maze(
+            10, 10, wall_probability=1.0,
+            weighted_probability=1.0, max_cost=9, seed=42,
+        )
+        wall_count = 0
+        weighted_count = 0
+
+        for row in range(maze.rows):
+            for col in range(maze.cols):
+                position = (row, col)
+                cell = maze.get_cell(position)
+                if position == maze.start:
+                    self.assertEqual(cell.cost, 1)
+                elif cell.is_wall:
+                    self.assertEqual(cell.cost, 1)
+                    wall_count += 1
+                else:
+                    self.assertTrue(2 <= cell.cost <= 9)
+                    weighted_count += 1
+
+        self.assertGreater(wall_count, 0)
+        self.assertGreater(weighted_count, 0)
+        self.assertTrue(BreadthFirstSearch().search(maze).found)
+
+    def test_weighted_small_and_single_axis_mazes(self) -> None:
+        sizes = ((1, 1), (1, 2), (2, 1), (2, 2), (2, 3), (3, 2), (1, 10), (10, 1))
+        for rows, cols in sizes:
+            with self.subTest(size=(rows, cols)):
+                maze = generate_maze(
+                    rows, cols, wall_probability=1.0,
+                    weighted_probability=1.0, max_cost=9, seed=42,
+                )
+                self.assertEqual(maze.get_cell(maze.start).cost, 1)
+                for row in range(rows):
+                    for col in range(cols):
+                        position = (row, col)
+                        cell = maze.get_cell(position)
+                        if position == maze.start or cell.is_wall:
+                            self.assertEqual(cell.cost, 1)
+                        else:
+                            self.assertTrue(2 <= cell.cost <= 9)
+
+                result = BreadthFirstSearch().search(maze)
+                self.assertTrue(result.found)
+                self.assert_valid_weighted_path(maze, result.path)
+                if rows == 1 or cols == 1:
+                    self.assertTrue(
+                        all(not cell.is_wall for row in maze.grid for cell in row)
+                    )
+                if maze.goal != maze.start:
+                    self.assertGreater(maze.get_cell(maze.goal).cost, 1)
+                else:
+                    self.assertEqual(result.statistics.path_cost, 0)
+
+    def test_weighted_seed_reproducibility_after_unrelated_randomness(self) -> None:
+        original_state = random.getstate()
+        try:
+            first = generate_maze(
+                10, 10, wall_probability=0.3,
+                weighted_probability=0.4, max_cost=9, seed=42,
+            )
+            generate_maze(7, 9, weighted_probability=0.8, seed=-1)
+            random.random()
+            after_unrelated = random.getstate()
+            second = generate_maze(
+                10, 10, wall_probability=0.3,
+                weighted_probability=0.4, max_cost=9, seed=42,
+            )
+
+            self.assertEqual(first.to_json(), second.to_json())
+            self.assertIsNot(first.grid, second.grid)
+            self.assertEqual(random.getstate(), after_unrelated)
+        finally:
+            random.setstate(original_state)
+
+    def test_weighted_generation_does_not_change_global_random_state(self) -> None:
+        before = random.getstate()
+
+        generate_maze(8, 8, weighted_probability=0.7, seed=42)
+        generate_maze(8, 8, weighted_probability=0.7)
+
+        self.assertEqual(random.getstate(), before)
+
+    def test_wall_layout_is_independent_of_weights_and_max_cost(self) -> None:
+        weight_settings = ((0.0, 9), (0.7, 9), (1.0, 2))
+        for wall_probability in (0.0, 0.3, 0.6, 1.0):
+            for seed in (0, 42, -1):
+                with self.subTest(wall_probability=wall_probability, seed=seed):
+                    layouts = [
+                        generate_maze(
+                            10, 10, wall_probability=wall_probability,
+                            weighted_probability=weighted_probability,
+                            max_cost=max_cost, seed=seed,
+                        )
+                        for weighted_probability, max_cost in weight_settings
+                    ]
+                    wall_maps = [
+                        tuple(cell.is_wall for row in maze.grid for cell in row)
+                        for maze in layouts
+                    ]
+                    self.assertEqual(wall_maps[0], wall_maps[1])
+                    self.assertEqual(wall_maps[0], wall_maps[2])
+
+    def test_weighted_snapshot_and_json_round_trip(self) -> None:
+        maze = generate_maze(
+            10, 10, wall_probability=0.4,
+            weighted_probability=1.0, max_cost=9, seed=42,
+        )
+        saved = maze.snapshot()
+        serialized = maze.to_json()
+        self.assertGreater(maze.get_cell(maze.goal).cost, 1)
+
+        maze.set_cost(maze.goal, 1)
+        self.assertNotEqual(maze.snapshot(), saved)
+        maze.restore_snapshot(saved)
+
+        self.assertEqual(maze.snapshot(), saved)
+        self.assertEqual(maze.to_json(), serialized)
+        restored = Maze.from_json(serialized)
+        self.assertIsNot(restored, maze)
+        self.assertEqual((restored.rows, restored.cols), (10, 10))
+        self.assertEqual((restored.start, restored.goal), (maze.start, maze.goal))
+        self.assertEqual(restored.snapshot(), saved)
+        self.assertEqual(restored.to_json(), serialized)
+        self.assertTrue(BreadthFirstSearch().search(restored).found)
+        self.assertEqual(
+            UniformCostSearch().search(restored).statistics.path_cost,
+            UniformCostSearch().search(maze).statistics.path_cost,
+        )
+
+    def test_generated_weights_follow_destination_cost_semantics(self) -> None:
+        short = generate_maze(
+            1, 2, wall_probability=1.0,
+            weighted_probability=1.0, max_cost=2, seed=42,
+        )
+        self.assertEqual(short.get_cell(short.start).cost, 1)
+        self.assertEqual(short.get_cell(short.goal).cost, 2)
+        self.assertEqual(short.get_movement_cost(short.start, short.goal), 2)
+        self.assertEqual(calculate_path_cost(short, (short.start,)), 0)
+        self.assertEqual(calculate_path_cost(short, (short.start, short.goal)), 2)
+        self.assertEqual(BreadthFirstSearch().search(short).statistics.path_cost, 2)
+
+        maze = generate_maze(
+            5, 5, wall_probability=0.2,
+            weighted_probability=1.0, max_cost=9, seed=42,
+        )
+        for row in range(maze.rows):
+            for col in range(maze.cols):
+                source = (row, col)
+                for destination in maze.get_neighbors(source):
+                    self.assertEqual(
+                        maze.get_movement_cost(source, destination),
+                        maze.get_cell(destination).cost,
+                    )
+
+    def test_weighted_mazes_remain_solvable_across_parameters(self) -> None:
+        for rows, cols in ((1, 1), (3, 5), (5, 3), (10, 10)):
+            for seed in (0, 42, -1):
+                for wall_probability in (0.0, 0.3, 1.0):
+                    for weighted_probability in (0.3, 1.0):
+                        with self.subTest(
+                            size=(rows, cols), seed=seed,
+                            wall_probability=wall_probability,
+                            weighted_probability=weighted_probability,
+                        ):
+                            maze = generate_maze(
+                                rows, cols, wall_probability=wall_probability,
+                                weighted_probability=weighted_probability,
+                                max_cost=9, seed=seed,
+                            )
+                            self.assertEqual(maze.get_cell(maze.start).cost, 1)
+                            for row in maze.grid:
+                                for cell in row:
+                                    self.assertIs(type(cell.cost), int)
+                                    self.assertTrue(1 <= cell.cost <= 9)
+                                    if cell.is_wall:
+                                        self.assertEqual(cell.cost, 1)
+
+                            bfs = BreadthFirstSearch().search(maze)
+                            ucs = UniformCostSearch().search(maze)
+                            astar = AStarSearch().search(maze)
+                            for result in (bfs, ucs, astar):
+                                self.assertTrue(result.found)
+                                expected = self.assert_valid_weighted_path(
+                                    maze, result.path
+                                )
+                                self.assertEqual(result.statistics.path_cost, expected)
+                            self.assertEqual(
+                                ucs.statistics.path_cost,
+                                astar.statistics.path_cost,
+                            )
+
+    def test_all_search_algorithms_solve_weighted_mazes(self) -> None:
+        cases = (
+            (1, 1, 1.0, 1.0, 2, 42),
+            (5, 7, 0.3, 0.7, 9, 42),
+            (8, 10, 1.0, 1.0, 9, -1),
+            (6, 4, 0.0, 0.3, 100, 123),
+        )
+        for rows, cols, wall_probability, weighted_probability, max_cost, seed in cases:
+            with self.subTest(size=(rows, cols), seed=seed):
+                maze = generate_maze(
+                    rows, cols, wall_probability=wall_probability,
+                    weighted_probability=weighted_probability,
+                    max_cost=max_cost, seed=seed,
+                )
+                results = {}
+                for algorithm_type in ALGORITHMS:
+                    result = algorithm_type().search(maze)
+                    self.assertTrue(result.found, algorithm_type.__name__)
+                    expected_cost = self.assert_valid_weighted_path(maze, result.path)
+                    self.assertEqual(
+                        result.statistics.path_length, len(result.path) - 1
+                    )
+                    self.assertEqual(result.statistics.path_cost, expected_cost)
+                    results[algorithm_type] = result
+
+                bfs_length = results[BreadthFirstSearch].statistics.path_length
+                optimal_cost = results[UniformCostSearch].statistics.path_cost
+                self.assertEqual(
+                    results[AStarSearch].statistics.path_cost, optimal_cost
+                )
+                for result in results.values():
+                    self.assertLessEqual(bfs_length, result.statistics.path_length)
+                    self.assertLessEqual(optimal_cost, result.statistics.path_cost)
 
 
 if __name__ == "__main__":
