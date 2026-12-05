@@ -1,10 +1,41 @@
 # Maze
 
-Maze is a Python AI course project for studying maze pathfinding. Milestones 1–5 are complete: the project has a validated maze model, solvable random generation with optional weights, five search algorithms, search statistics and exploration events, and unit and integration tests. The application is still under development; its entry points currently print an initialization message.
+Maze is a Python AI course project for studying maze pathfinding. Milestones 1–6 are complete. Its Tkinter application generates solvable mazes with optional weighted cells, runs BFS, DFS, UCS, Greedy Best-First, and A*, animates search exploration, and displays solution paths and statistics. Pause / Resume and Step Forward controls let you inspect the animation.
+
+## Requirements and usage
+
+Use Python 3.11 or newer with Tkinter support for Python 3. Tkinter is part of Python's standard library, but some operating systems package it separately. Launching the GUI requires an active graphical desktop session. No additional third-party Python runtime dependencies or pip installation are required.
+
+On Void Linux, install Python and its Tkinter package with:
+
+```bash
+sudo xbps-install -S python3 python3-tkinter
+```
+
+`python3-tkinter` provides the Tkinter GUI module on Void Linux. Check that Python can import it without opening a window:
+
+```bash
+python3 -c "import tkinter; print(tkinter.TkVersion)"
+```
+
+On other operating systems, install your distribution's Python Tkinter package if the module is missing.
+
+From the project root, launch the graphical application with:
+
+```bash
+python3 -m maze
+```
+
+Alternatively, use either entry point:
+
+```bash
+python3 main.py
+make run
+```
 
 ## Current functionality
 
-- An importable Python package and command-line entry points.
+- An importable Python package and entry points that launch the Tkinter application.
 - Immutable `Cell` objects with wall status and positive integer movement costs.
 - Zero-based `(row, column)` coordinates and ordered up, right, down, left movement.
 - A grid with validated dimensions, coordinates, and boundaries.
@@ -18,15 +49,61 @@ Maze is a Python AI course project for studying maze pathfinding. Milestones 1�
 - Greedy Best-First Search and A* Search, both using a shared best-first engine.
 - Immutable search results, ordered visualization events, statistics, and a shared search protocol.
 - Parent-based path reconstruction, endpoint validation, path cost calculation, and execution timing.
-- Standard-library unit and integration tests for the model, generator, and all five search algorithms, plus a GitHub Actions test workflow.
+- A Tkinter Canvas interface with maze generation controls, search selection, animated exploration, final-path highlighting, search statistics, Pause / Resume, Step Forward, and scrollbars.
+- Standard-library, headless unit and integration tests for the model, generator, search algorithms, and GUI, plus a GitHub Actions test workflow.
 
-## Planned features
+## Graphical interface
 
-- Tkinter GUI with step-by-step search animation.
-- Algorithm performance comparison interface.
-- Human-controlled gameplay with keyboard movement and human-versus-AI path cost comparison.
+The application generates and displays a maze when it opens. The Canvas uses 32-pixel cells and horizontal and vertical scrollbars for mazes larger than its visible viewport (at most 800 × 600 pixels).
 
-The Tkinter GUI and search visualization are the next planned phase.
+### Maze generation
+
+| Control | Purpose |
+|---|---|
+| Rows, Columns | Set the maze dimensions independently. |
+| Wall probability | Set the chance that an eligible cell outside the protected route becomes a wall. |
+| Weight probability | Set the chance that an eligible walkable non-start cell receives a cost above 1. |
+| Maximum cost | Set the inclusive upper bound for randomly assigned weighted costs. |
+| Seed (optional) | Enter an integer for reproducible walls and costs, or leave blank for random generation. |
+
+The initial values are 15 rows, 20 columns, wall probability 0.3, weight probability 0.25, maximum cost 9, and a blank seed. **Generate New Maze** uses the current fields and redraws the existing Canvas. The GUI accepts at most 2,500 cells in total; it reports invalid settings without replacing the displayed maze. The probabilities are chances for eligible cells, not exact percentages of the grid.
+
+### Search and visualization
+
+Choose **BFS**, **DFS**, **UCS**, **Greedy Best-First**, or **A*** from the algorithm dropdown, then click **Run Search**. The search uses the maze currently on the Canvas. Changing the selection alone does not run a search, and running another algorithm does not regenerate the maze.
+
+The Canvas shows these colors from `maze/gui/renderer.py`:
+
+| Visual state | Color |
+|---|---|
+| Walkable cell | White (`#ffffff`) |
+| Wall | Dark gray (`#374151`) |
+| Weighted cell | Amber (`#fbbf24`) |
+| Start | Blue (`#2563eb`) |
+| Goal | Green (`#15803d`) |
+| Grid boundary | Gray (`#9ca3af`) |
+| Discovered cell | Cyan outline (`#0891b2`) |
+| Expanded cell | Orange outline (`#ea580c`) |
+| Goal found | Green outline (`#16a34a`) |
+| Final solution path | Purple outline (`#8b5cf6`) |
+
+Exploration highlights show discovered and expanded cells in recorded event order; a successful search also visualizes the goal-found event. The final solution path appears when animation finishes. Outlines leave the start (`S`), goal (`G`), and weighted-cell costs readable. If start and goal share a cell, it is labeled `S/G`; weighted endpoints show their costs too.
+
+Use **Pause** to stop playback and **Resume** to continue from the next event. While paused, **Step Forward** processes exactly one event per click. The read-only speed dropdown offers **Slow** (150 ms), **Normal** (20 ms), and **Fast** (5 ms) delays between events. Speed affects playback, not search computation.
+
+After playback, the results area shows the algorithm, **Path found** or **No path found** status, path length, path cost, nodes discovered, nodes expanded, and execution time. Path length counts moves; path cost sums the costs of cells entered, excluding the starting cell. On a weighted maze, these values can differ. Execution time measures the algorithm itself and excludes animation delays. An unsuccessful search shows `N/A` for path length and cost.
+
+### Typical workflow
+
+1. Launch the GUI.
+2. Set maze dimensions and probabilities, and adjust the maximum cost or seed if needed.
+3. Click **Generate New Maze**.
+4. Select a search algorithm.
+5. Click **Run Search**.
+6. Watch the exploration animation.
+7. Pause or step through events if desired, then resume playback.
+8. Examine the final path and statistics.
+9. Select another algorithm and run it on the same maze to inspect its result.
 
 ## Coordinates, costs, and the Maze API
 
@@ -231,7 +308,7 @@ The five algorithms use the shared Milestone 3 APIs:
 - `SearchAlgorithm` defines the common `search(maze: Maze) -> SearchResult` calling convention.
 - `SearchResult` is an immutable outcome with `found`, an ordered solution `path`, `statistics`, and an ordered tuple of `events`. An unreachable goal produces an empty path.
 - `SearchStatistics` reports `nodes_discovered` (unique cells first reached), `nodes_expanded` (non-goal cells explored), `path_length` (moves), and `path_cost` (sum of destination-cell movement costs). Failed searches have `None` for both path metrics. When start equals goal, both are 0.
-- `SearchEvent` and `SearchEventType` record `DISCOVERED` when a cell first enters the frontier, `EXPANDED` when a non-goal cell is explored, and `GOAL_FOUND` when the goal is accepted. Algorithms produce these events in exploration order for future visualization; GUI animation is not implemented yet.
+- `SearchEvent` and `SearchEventType` record `DISCOVERED` when a cell first enters the frontier, `EXPANDED` when a non-goal cell is explored, and `GOAL_FOUND` when the goal is accepted. The GUI animates these events in their recorded order.
 - `validate_search_endpoints()` checks that start and goal are valid walkable cells. `reconstruct_path()` builds the final path from parent coordinates. `calculate_path_cost()` checks legal movements and sums their destination-cell costs.
 - `measure_search_execution()` runs one search and returns its result with elapsed seconds separately.
 
@@ -256,19 +333,6 @@ print(f"Elapsed: {elapsed:.6f} seconds")
 
 The helper returns the original `SearchResult` and elapsed time in seconds. Timing is not stored in `SearchStatistics`.
 
-## Requirements and usage
-
-Python 3.11 or newer is required. There are no third-party runtime dependencies. Maze generation and search are available through the Python API.
-
-From the repository root, either entry point can be run:
-
-```bash
-python3 -m maze
-python3 main.py
-```
-
-Both currently print `Maze AI project initialized.` They do not start a graphical game or provide generation commands.
-
 ## Tests
 
 Run the full unittest suite with either command:
@@ -285,7 +349,7 @@ python3 -m unittest tests.test_generation -v
 python3 -m unittest tests.test_generation_integration -v
 ```
 
-The suite covers the maze model and search infrastructure, generator input validation, seed reproducibility, solvability, wall-probability boundaries, weighted-cell selection and cost bounds, global random-state isolation, independent generated instances, JSON and snapshot restoration, all five search algorithms, and UCS/A* optimal-cost agreement. GitHub Actions runs unittest discovery in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on pushes and pull requests.
+The suite covers the maze model and search infrastructure; generator validation, reproducibility, and solvability; all five search algorithms; GUI rendering and controls; animation scheduling, Pause / Resume, and Step Forward; cancellation and regeneration; and complete GUI workflows using fake Tkinter widgets. Automated tests run headlessly without opening a window or requiring a graphical desktop. GitHub Actions runs unittest discovery in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on pushes and pull requests.
 
 ## Project structure
 
@@ -309,7 +373,9 @@ maze/
 │   ├── generation.py
 │   ├── maze.py
 │   ├── gui/
-│   │   └── __init__.py
+│   │   ├── __init__.py
+│   │   ├── renderer.py
+│   │   └── window.py
 │   └── search/
 │       ├── __init__.py
 │       ├── astar.py
@@ -333,6 +399,8 @@ maze/
 │   ├── test_coordinates.py
 │   ├── test_generation.py
 │   ├── test_generation_integration.py
+│   ├── test_gui_renderer.py
+│   ├── test_gui_window.py
 │   ├── test_maze.py
 │   ├── test_search_algorithms_integration.py
 │   ├── test_search_astar.py
@@ -354,16 +422,16 @@ maze/
     └── .gitkeep
 ```
 
-The `maze/gui` package is reserved for future integration.
-
 ## Development roadmap
 
 1. **Complete — Milestone 1:** Project initialization.
 2. **Complete — Milestone 2:** Maze data model.
 3. **Complete — Milestone 3:** Shared search infrastructure.
 4. **Complete — Milestone 4:** Search algorithms and integration tests.
-5. **Complete — Milestone 5:** Solvable random maze generation with optional weights.
-6. **Planned:** Tkinter GUI and search visualization.
-7. **Planned:** Algorithm comparison.
-8. **Planned:** Human gameplay and AI comparison.
-9. **Planned:** Final testing, documentation, and presentation.
+5. **Complete — Milestone 5:** Solvable random maze generation.
+6. **Complete — Milestone 6:** Tkinter GUI and search visualization.
+7. **Skipped — Milestone 7:** Algorithm comparison.
+8. **Planned — Milestone 8:** Human gameplay and AI comparison.
+9. **Planned — Milestone 9:** Final testing, documentation, and presentation.
+
+Milestone 7 was intentionally skipped: users can already run different algorithms on the same maze and inspect each result individually. Milestone 8, human gameplay, is next.
