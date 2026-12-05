@@ -1,6 +1,6 @@
 # Maze
 
-Maze is a Python AI course project for studying maze pathfinding. Milestones 1–4 are complete: the project has a validated maze model with walls and weighted cells, five search algorithms, shared results and exploration events, search statistics, execution timing, and unit and integration tests. The application is still under development; its entry points currently print an initialization message.
+Maze is a Python AI course project for studying maze pathfinding. Milestones 1–5 are complete: the project has a validated maze model, solvable random generation with optional weights, five search algorithms, search statistics and exploration events, and unit and integration tests. The application is still under development; its entry points currently print an initialization message.
 
 ## Current functionality
 
@@ -12,20 +12,21 @@ Maze is a Python AI course project for studying maze pathfinding. Milestones 1�
 - Programmatic wall placement and removal, weighted-cell costs, and endpoint protection.
 - Walkable neighbor lookup, four-direction movement, and destination-cell movement costs.
 - Grid reset, immutable snapshots and restoration, and JSON serialization and loading.
+- Solvable random generation using a protected route, configurable wall probability, and reproducible seeds.
+- Optional random costs on walkable cells, with configurable probability and maximum cost.
 - Breadth-First Search (BFS), Depth-First Search (DFS), and Uniform-Cost Search (UCS).
 - Greedy Best-First Search and A* Search, both using a shared best-first engine.
 - Immutable search results, ordered visualization events, statistics, and a shared search protocol.
 - Parent-based path reconstruction, endpoint validation, path cost calculation, and execution timing.
-- Standard-library unit and integration tests, plus a GitHub Actions test workflow.
+- Standard-library unit and integration tests for the model, generator, and all five search algorithms, plus a GitHub Actions test workflow.
 
 ## Planned features
 
-- Solvable random maze generation with reproducible seeds, using default-cost or optionally weighted cells.
 - Tkinter GUI with step-by-step search animation.
 - Algorithm performance comparison interface.
 - Human-controlled gameplay with keyboard movement and human-versus-AI path cost comparison.
 
-Solvable random maze generation is the next planned phase.
+The Tkinter GUI and search visualization are the next planned phase.
 
 ## Coordinates, costs, and the Maze API
 
@@ -55,6 +56,111 @@ assert restored.snapshot() == saved
 ```
 
 `set_endpoints(start, goal)` moves both endpoints to valid walkable cells together. The `start` and `goal` properties cannot be assigned directly. Snapshots capture the grid; JSON also includes dimensions and endpoints.
+
+## Random maze generation
+
+`generate_maze()` creates a new `Maze` through the Python API:
+
+```python
+def generate_maze(
+    rows: int,
+    cols: int,
+    *,
+    wall_probability: float = 0.3,
+    weighted_probability: float = 0.0,
+    max_cost: int = 9,
+    seed: int | None = None,
+) -> Maze:
+    ...
+```
+
+| Parameter | Purpose |
+|---|---|
+| `rows` | Required positive integer number of rows. |
+| `cols` | Required positive integer number of columns. |
+| `wall_probability` | Chance that a cell outside the protected route becomes a wall; default `0.3`, range 0–1. |
+| `weighted_probability` | Chance that a walkable non-start cell receives a weight; default `0.0`, range 0–1. |
+| `max_cost` | Inclusive upper bound for a weighted cost; default `9`, integer at least 2. |
+| `seed` | Optional integer seed, including zero or negative values, for reproducibility; default `None`. |
+
+Probabilities are per eligible cell, not exact quotas. Both accept finite integers or floats from 0 through 1. Invalid types, including booleans, raise `TypeError`; out-of-range numeric values raise `ValueError`.
+
+The generator starts with an open grid and uses randomized iterative DFS to find a start-to-goal path. It protects that path, places walls only outside it, then optionally weights eligible walkable cells. The protected route guarantees reachability without retrying generation or running a solver. It need not be the shortest or cheapest route.
+
+With the default `weighted_probability=0.0`, generation leaves every cell at cost 1:
+
+```python
+from maze.generation import generate_maze
+
+maze = generate_maze(
+    10,
+    15,
+    wall_probability=0.3,
+    seed=42,
+)
+```
+
+This generates random walls while keeping start and goal connected. To enable weights:
+
+```python
+from maze.generation import generate_maze
+
+maze = generate_maze(
+    10,
+    15,
+    wall_probability=0.3,
+    weighted_probability=0.4,
+    max_cost=9,
+    seed=42,
+)
+```
+
+Here each cell outside the protected route has a 30% chance of becoming a wall. Each remaining walkable cell other than the start has a 40% chance of receiving a random integer cost from 2 through 9, inclusive. `max_cost` is an upper bound, not a fixed assigned cost.
+
+Unselected cells and walls keep cost 1. The start keeps cost 1; the goal may be weighted when it differs from the start. Protected-route cells can also be weighted without becoming blocked. For another configuration, `generate_maze(20, 20, wall_probability=0.5, weighted_probability=0.3, max_cost=7, seed=123)` uses 50% and 30% chances for those two eligible groups, with weighted costs from 2 through 7.
+
+The same parameters and seed reproduce both walls and, when enabled, weighted-cell costs:
+
+```python
+from maze.generation import generate_maze
+
+first = generate_maze(10, 10, seed=42)
+second = generate_maze(10, 10, seed=42)
+
+assert first.to_json() == second.to_json()
+```
+
+Seeded calls use a local random-number generator and leave Python's global random state unchanged. Different seeds may give different mazes, but uniqueness is not guaranteed. Output across future implementation or Python-version changes is not promised.
+
+Generated mazes work with all five [search algorithms](#search-algorithms). Movement charges the cost of entering the destination cell, with no initial charge for the start. BFS minimizes moves; DFS and Greedy do not guarantee an optimum; UCS and A* minimize total movement cost. For example:
+
+```python
+from maze.generation import generate_maze
+from maze.search.astar import AStarSearch
+from maze.search.ucs import UniformCostSearch
+
+maze = generate_maze(
+    10,
+    10,
+    wall_probability=0.3,
+    weighted_probability=0.5,
+    max_cost=9,
+    seed=42,
+)
+
+astar = AStarSearch().search(maze)
+ucs = UniformCostSearch().search(maze)
+
+assert astar.found
+assert ucs.found
+assert astar.statistics.path_cost == ucs.statistics.path_cost
+
+print("A* path:", astar.path)
+print("Path length:", astar.statistics.path_length)
+print("Path cost:", astar.statistics.path_cost)
+```
+
+UCS and A* may return different paths with the same minimum cost. Generation supports square and rectangular dimensions, including even sizes. In a single-cell maze, start equals goal; every cell in a single row or column remains walkable because it lies on the only start-to-goal route.
 
 ## Search algorithms
 
@@ -152,7 +258,7 @@ The helper returns the original `SearchResult` and elapsed time in seconds. Timi
 
 ## Requirements and usage
 
-Python 3.11 or newer is required. There are no third-party runtime dependencies. The search algorithms can currently be used programmatically through Python.
+Python 3.11 or newer is required. There are no third-party runtime dependencies. Maze generation and search are available through the Python API.
 
 From the repository root, either entry point can be run:
 
@@ -161,7 +267,7 @@ python3 -m maze
 python3 main.py
 ```
 
-Both currently print `Maze AI project initialized.` They do not start a graphical game.
+Both currently print `Maze AI project initialized.` They do not start a graphical game or provide generation commands.
 
 ## Tests
 
@@ -172,7 +278,14 @@ make test
 python3 -m unittest discover -s tests -v
 ```
 
-The suite covers the maze data model, shared search infrastructure, each algorithm, weighted optimality, path validity, visualization events, statistics, and cross-algorithm integration. GitHub Actions runs the same unittest discovery in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on pushes and pull requests.
+To run only the generator tests:
+
+```bash
+python3 -m unittest tests.test_generation -v
+python3 -m unittest tests.test_generation_integration -v
+```
+
+The suite covers the maze model and search infrastructure, generator input validation, seed reproducibility, solvability, wall-probability boundaries, weighted-cell selection and cost bounds, global random-state isolation, independent generated instances, JSON and snapshot restoration, all five search algorithms, and UCS/A* optimal-cost agreement. GitHub Actions runs unittest discovery in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on pushes and pull requests.
 
 ## Project structure
 
@@ -193,6 +306,7 @@ maze/
 │   ├── app.py
 │   ├── cell.py
 │   ├── coordinates.py
+│   ├── generation.py
 │   ├── maze.py
 │   ├── gui/
 │   │   └── __init__.py
@@ -217,6 +331,8 @@ maze/
 │   ├── test_app.py
 │   ├── test_cell.py
 │   ├── test_coordinates.py
+│   ├── test_generation.py
+│   ├── test_generation_integration.py
 │   ├── test_maze.py
 │   ├── test_search_algorithms_integration.py
 │   ├── test_search_astar.py
@@ -245,8 +361,8 @@ The `maze/gui` package is reserved for future integration.
 1. **Complete — Milestone 1:** Project initialization.
 2. **Complete — Milestone 2:** Maze data model.
 3. **Complete — Milestone 3:** Shared search infrastructure.
-4. **Complete — Milestone 4:** Five search algorithms and integration tests.
-5. **Planned:** Solvable random maze generation.
+4. **Complete — Milestone 4:** Search algorithms and integration tests.
+5. **Complete — Milestone 5:** Solvable random maze generation with optional weights.
 6. **Planned:** Tkinter GUI and search visualization.
 7. **Planned:** Algorithm comparison.
 8. **Planned:** Human gameplay and AI comparison.
